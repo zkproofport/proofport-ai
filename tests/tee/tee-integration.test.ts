@@ -68,7 +68,8 @@ function makeTestConfig(overrides: Partial<Config> = {}): Config {
     baseRpcUrl: 'https://mainnet.base.org',
     easGraphqlEndpoint: 'https://base.easscan.org/graphql',
     chainRpcUrl: 'https://sepolia.base.org', chainNetwork: 'testnet',
-    proverPrivateKey: '0x5c8eb0e0dcdcdabdc87f1fae3e992132e8a06b83188dfba625ca95036876bb0a',
+    // Any valid key: the prover is mocked and nothing is signed or sent.
+    proverPrivateKey: '0x0000000000000000000000000000000000000000000000000000000000000001',
     paymentMode: 'disabled' as const,
     paymentNetworks: 'base-sepolia',
     a2aBaseUrl: 'http://localhost:4002',
