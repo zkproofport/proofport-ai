@@ -22,8 +22,9 @@
  *   logs       neither the raw token nor the email reaches any log line
  *   E2E-encrypted OIDC payload refused
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
+import http from 'node:http';
 import request from 'supertest';
 import { ethers } from 'ethers';
 import { createPublicKey, generateKeyPairSync, sign as rsaSign } from 'node:crypto';
@@ -102,11 +103,25 @@ const baseConfig = {
   teeMode: 'local', chainRpcUrl: 'https://sepolia.base.org', chainNetwork: 'testnet', a2aBaseUrl: 'https://proof.example.com',
 } as Config;
 
+// ONE listening server for the file, forwarding to the app the current request
+// was built for, instead of supertest's per-request listen(0) server.
+let current: express.Express | undefined;
+const server = http.createServer((req, res) => {
+  if (!current) throw new Error('No app installed for this request');
+  current(req, res);
+});
+// Wildcard, like supertest's own listen(0): a 127.0.0.1-only socket can share a
+// port number with another worker's wildcard one and take its 127.0.0.1 traffic
+// (measured on macOS 2026-12-12: answered 404 / non-HTTP to other suites).
+beforeAll(() => new Promise<void>(resolve => server.listen(0, resolve)));
+afterAll(() => new Promise<void>(resolve => server.close(() => resolve())));
+const serve = (a: express.Express) => { current = a; return server; };
+
 function app(config: Config, statement?: ReturnType<typeof deps>) {
   const a = express();
   a.use(express.json({ limit: '1mb' }));
   a.use('/api/v1', createProofRoutes({ config, redis: { getdel: async () => 'oidc_domain_attestation' } as never, ...(statement ? { statement } : {}) }));
-  return a;
+  return serve(a);
 }
 const paid = (r: request.Test) => r
   .set('X-Payment-Nonce', 'n')
@@ -277,7 +292,7 @@ describe('oidc_domain_attestation provider-key statement in the proof route', ()
     const a = express();
     a.use(express.json());
     a.use('/api/v1', createProofRoutes({ config: baseConfig, redis: { getdel: async () => 'coinbase_country_attestation' } as never, statement: d }));
-    await request(a).post('/api/v1/prove').set('X-Payment-Nonce', 'n').send({ circuit: 'coinbase_country_attestation', inputs: {} });
+    await request(serve(a)).post('/api/v1/prove').set('X-Payment-Nonce', 'n').send({ circuit: 'coinbase_country_attestation', inputs: {} });
     expect(d.checkProviderKey).not.toHaveBeenCalled();
     expect(d.signer.signDigest).not.toHaveBeenCalled();
   });

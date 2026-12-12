@@ -48,7 +48,10 @@ beforeAll(async () => {
       res.end(JSON.stringify(Array.isArray(body) ? body.map(answer) : answer(body)));
     });
   });
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  // Wildcard, like supertest's own listen(0): a 127.0.0.1-only socket can share a
+  // port number with another worker's wildcard one and take its 127.0.0.1 traffic
+  // (measured on macOS 2026-12-12: answered 404 / non-HTTP to other suites).
+  await new Promise<void>(r => server.listen(0, r));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 

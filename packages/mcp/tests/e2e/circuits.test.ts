@@ -38,6 +38,8 @@ try {
 } catch {}
 
 const BASE_URL = process.env.E2E_BASE_URL || 'http://localhost:4002';
+// Every wallet circuit needs the OPRF domain (the nullifier's namespace); the MCP never fills it in.
+const OPRF_DOMAIN = 'e2e.mcp.example';
 const ATTESTATION_KEY = process.env.ATTESTATION_KEY;
 
 // Auto-generate OIDC JWT via gcloud CLI if not provided.
@@ -124,7 +126,7 @@ describe.skipIf(SKIP_REASON !== '')('MCP E2E — All Circuits (local source)', (
 
   it('generate_proof coinbase_kyc: should generate proof end-to-end', async () => {
     const result = await client.callTool(
-      { name: 'generate_proof', arguments: { circuit: 'coinbase_kyc', scope: 'e2e-test:mcp-coinbase-kyc' } },
+      { name: 'generate_proof', arguments: { circuit: 'coinbase_kyc', scope: 'e2e-test:mcp-coinbase-kyc', oprf_domain: OPRF_DOMAIN } },
       undefined,
       { timeout: 120_000 },
     );
@@ -147,6 +149,7 @@ describe.skipIf(SKIP_REASON !== '')('MCP E2E — All Circuits (local source)', (
         arguments: {
           circuit: 'coinbase_country',
           scope: 'e2e-test:mcp-coinbase-country',
+          oprf_domain: OPRF_DOMAIN,
           country_list: ['US', 'KR'],
           is_included: true,
         },
@@ -185,7 +188,7 @@ describe.skipIf(SKIP_REASON !== '')('MCP E2E — All Circuits (local source)', (
   it('verify_proof coinbase_kyc: should verify a proof on-chain', async () => {
     // First generate a proof (needs extended timeout for proof generation)
     const genResult = await client.callTool(
-      { name: 'generate_proof', arguments: { circuit: 'coinbase_kyc', scope: 'e2e-test:mcp-verify' } },
+      { name: 'generate_proof', arguments: { circuit: 'coinbase_kyc', scope: 'e2e-test:mcp-verify', oprf_domain: OPRF_DOMAIN } },
       undefined,
       { timeout: 120_000 },
     );

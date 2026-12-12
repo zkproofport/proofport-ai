@@ -27,8 +27,8 @@ vi.mock('../src/proof/paymentVerifier.js', () => ({ verifyPaymentOnChain: verify
 
 import { createProofRoutes } from '../src/proof/proofRoutes.js';
 import { oprfWireInputs, NETWORK } from './helpers/oprfInputs.js';
-import { COINBASE_KYC_SCHEMA, type AttestationReader, type StatementSigner } from '../src/input/coinbaseStatement.js';
-import { COINBASE_ATTESTER_CONTRACT } from '../src/config/contracts.js';
+import { COINBASE_KYC_SCHEMA, GIWA_KYC_SCHEMA, type AttestationReader, type StatementSigner } from '../src/input/coinbaseStatement.js';
+import { COINBASE_ATTESTER_CONTRACT, GIWA_ATTESTER_CONTRACT } from '../src/config/contracts.js';
 import type { Config } from '../src/config/index.js';
 import { p256 as nobleP256 } from '@noble/curves/p256';
 import { createPublicKey } from 'node:crypto';
@@ -41,11 +41,12 @@ const pub = nobleP256.getPublicKey(priv, false);
 const PEM = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: Buffer.from(pub.slice(1, 33)).toString('base64url'), y: Buffer.from(pub.slice(33)).toString('base64url') }, format: 'jwk' })
   .export({ format: 'pem', type: 'spki' }).toString();
 
-function deps(revocationTime = 0n) {
+function deps(revocationTime = 0n, record: { schema?: string; attester?: string; expirationTime?: bigint } = {}) {
   const reader: AttestationReader & { latestUid: ReturnType<typeof vi.fn>; onChain: ReturnType<typeof vi.fn> } = {
     latestUid: vi.fn(async () => { calls.push('read'); return UID; }),
     onChain: vi.fn(async (uid: string) => ({
-      uid, schema: COINBASE_KYC_SCHEMA, recipient: WALLET, attester: COINBASE_ATTESTER_CONTRACT, revocationTime, expirationTime: 0n,
+      uid, schema: record.schema ?? COINBASE_KYC_SCHEMA, recipient: WALLET, attester: record.attester ?? COINBASE_ATTESTER_CONTRACT,
+      revocationTime, expirationTime: record.expirationTime ?? 0n,
     })),
   };
   const signer: StatementSigner & { signDigest: ReturnType<typeof vi.fn> } = {
@@ -178,15 +179,6 @@ describe('coinbase_attestation v2 statement in the proof route', () => {
     expect(prove).not.toHaveBeenCalled();
   });
 
-  it('does not touch the reader or signer for another circuit', async () => {
-    const d = deps();
-    const res = await request(app(baseConfig, d, 'giwa_attestation')).post('/api/v1/prove').set('X-Payment-Nonce', 'n')
-      .send({ circuit: 'giwa_attestation', inputs: inputs() });
-    expect(res.status).toBe(200);
-    expect(d.reader.latestUid).not.toHaveBeenCalled();
-    expect(d.signer.signDigest).not.toHaveBeenCalled();
-    expect(prove.mock.calls[0][1]).not.toHaveProperty('statement');
-  });
 
   it('binds an action on coinbase_attestation: the statement carries the EIP-712 digest, the prover the pair', async () => {
     const d = deps();
@@ -219,5 +211,90 @@ describe('coinbase_attestation v2 statement in the proof route', () => {
     expect(d.signer.signDigest).toHaveBeenCalledTimes(2);
     const digests = prove.mock.calls.map(c => ethers.hexlify((c[1] as { statement: { clientData: Uint8Array } }).statement.clientData.slice(161, 193)));
     expect(new Set(digests).size).toBe(2);
+  });
+});
+
+/*
+ * giwa_attestation v2 (circuits giwa-attestation-v2): the same statement path
+ * as Coinbase v2, with GIWA's schema and attester, GIWA's refusal codes and a
+ * 233-byte statement ending in the record's expirationTime.
+ */
+describe('giwa_attestation v2 statement in the proof route', () => {
+  const GIWA = 'giwa_attestation';
+  const giwaDeps = (revocationTime = 0n, expirationTime = 0n) =>
+    deps(revocationTime, { schema: GIWA_KYC_SCHEMA, attester: GIWA_ATTESTER_CONTRACT, expirationTime });
+  const giwaInputs = (extra: Record<string, unknown> = {}) => inputs({ ...oprfWireInputs({}, GIWA), ...extra });
+  const send = (d: ReturnType<typeof deps> | undefined, body: Record<string, unknown>, config: Config = { ...baseConfig, paymentMode: 'testnet' }) =>
+    paid(request(app(config, d, GIWA)).post('/api/v1/prove')).send({ circuit: GIWA, ...body });
+
+  it('reads GIWA\'s record and signs before settling, then proves with the 233-byte statement', async () => {
+    const expiry = 4_000_000_000n;
+    const d = giwaDeps(0n, expiry);
+    const res = await send(d, { inputs: giwaInputs() });
+    expect(res.status).toBe(200);
+    expect(calls).toEqual(['read', 'sign', 'settle']);
+    expect(d.reader.latestUid).toHaveBeenCalledWith(GIWA, WALLET);
+    expect(d.reader.onChain).toHaveBeenCalledWith(UID, GIWA);
+    const params = prove.mock.calls[0][1] as { statement: { clientData: Uint8Array; attestedAt: number } };
+    const cd = params.statement.clientData;
+    expect(cd.length).toBe(233);
+    expect(ethers.hexlify(cd.slice(16, 48))).toBe(ethers.keccak256(ethers.toUtf8Bytes(GIWA)));
+    expect(ethers.getAddress(ethers.hexlify(cd.slice(48, 68)))).toBe(WALLET);
+    expect(ethers.hexlify(cd.slice(76, 108))).toBe(GIWA_KYC_SCHEMA);
+    expect(ethers.getAddress(ethers.hexlify(cd.slice(108, 128)))).toBe(ethers.getAddress(GIWA_ATTESTER_CONTRACT));
+    expect(ethers.hexlify(cd.slice(128, 160))).toBe(UID);
+    expect(ethers.toBigInt(cd.slice(225, 233))).toBe(expiry);
+    expect(ethers.toBigInt(cd.slice(68, 76))).toBe(BigInt(params.statement.attestedAt));
+  });
+
+  it.each([
+    ['revoked', () => giwaDeps(5n), 'GIWA_ATTESTATION_REVOKED'],
+    ['expired', () => giwaDeps(0n, 1n), 'GIWA_ATTESTATION_EXPIRED'],
+    ['made under Coinbase\'s schema', () => deps(0n, { schema: COINBASE_KYC_SCHEMA, attester: GIWA_ATTESTER_CONTRACT }), 'NO_GIWA_ATTESTATION'],
+    ['made by Coinbase\'s attester', () => deps(0n, { schema: GIWA_KYC_SCHEMA, attester: COINBASE_ATTESTER_CONTRACT }), 'NO_GIWA_ATTESTATION'],
+  ] as const)('answers 403 and settles nothing for a record %s', async (_label, make, code) => {
+    const d = make();
+    const res = await send(d, { inputs: giwaInputs() });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe(code);
+    expect(d.signer.signDigest).not.toHaveBeenCalled();
+    expect(settle).not.toHaveBeenCalled();
+    expect(prove).not.toHaveBeenCalled();
+  });
+
+  it('answers NO_GIWA_ATTESTATION when the attester sent no attestation for the wallet', async () => {
+    const d = giwaDeps();
+    d.reader.latestUid.mockRejectedValueOnce(new Error('no attestAccount transaction'));
+    const res = await send(d, { inputs: giwaInputs() });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('NO_GIWA_ATTESTATION');
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it('refuses an encrypted GIWA payload before anything is read', async () => {
+    const d = giwaDeps();
+    const res = await request(app({ ...baseConfig, teeMode: 'nitro' }, d, GIWA)).post('/api/v1/prove').set('X-Payment-Nonce', 'n')
+      .send({ circuit: GIWA, encrypted_payload: { keyId: 'k' } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('E2E_UNSUPPORTED');
+    expect(d.reader.latestUid).not.toHaveBeenCalled();
+  });
+
+  it('never proves GIWA on routes built without a signer', async () => {
+    const res = await send(undefined, { inputs: giwaInputs() });
+    expect(res.status).toBe(500);
+    expect(res.body.message).toMatch(/statement signer is not configured/);
+    expect(prove).not.toHaveBeenCalled();
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it('binds GIWA\'s action digest into the statement and passes the pair to the prover', async () => {
+    const d = giwaDeps();
+    const ds = '0x' + 'aa'.repeat(32), ah = '0x' + 'bb'.repeat(32);
+    const res = await send(d, { inputs: giwaInputs({ domain_separator: ds, action_hash: ah }) });
+    expect(res.status).toBe(200);
+    const params = prove.mock.calls[0][1] as { domainSeparator: string; actionHash: string; statement: { clientData: Uint8Array } };
+    expect(params).toMatchObject({ domainSeparator: ds, actionHash: ah });
+    expect(ethers.hexlify(params.statement.clientData.slice(161, 193))).toBe(ethers.keccak256(ethers.concat(['0x1901', ds, ah])));
   });
 });

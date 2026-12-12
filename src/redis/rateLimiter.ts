@@ -31,12 +31,21 @@ export class RateLimiter {
     }
 
     if (count > this.config.maxRequests) {
-      const ttl = await this.redis.ttl(key);
+      // TTL answers 0 for a window ending within the second and -2 when it
+      // ended between INCR and TTL: both mean "try again now", and a
+      // Retry-After of 0 or less reads as "do not retry" to a client. -1 is a
+      // key whose EXPIRE never ran (a crash between the two calls): it would
+      // refuse this client forever, so the window is set again here.
+      let ttl = await this.redis.ttl(key);
+      if (ttl === -1) {
+        await this.redis.expire(key, this.config.windowSeconds);
+        ttl = this.config.windowSeconds;
+      }
       return {
         allowed: false,
         remaining: 0,
         limit: this.config.maxRequests,
-        retryAfter: ttl,
+        retryAfter: Math.max(1, ttl),
       };
     }
 

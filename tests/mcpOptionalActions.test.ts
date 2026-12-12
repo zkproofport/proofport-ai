@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Wallet } from 'ethers';
+import { oprfRequestTypedData } from '@zkproofport-app/core/oprf';
 
 vi.mock('@zkproofport-ai/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@zkproofport-ai/sdk')>();
@@ -78,11 +79,15 @@ describe('MCP step-by-step optional actions', () => {
     it(`${circuit}: waits for human approval and privately prepares the verified signature`, async () => {
       const human = Wallet.createRandom();
       const signature = await human.signTypedData(action.domain, action.types, action.message);
+      const deadline = Math.floor(Date.now() / 1000) + 500;
+      const t = oprfRequestTypedData({ domainName: 'app.example.com', scopeName: 'test', deadline, nowSeconds: deadline - 500 });
+      const oprf = { signature: await human.signTypedData(t.domain, { OprfRequest: [...t.types.OprfRequest] }, t.message), deadline };
       const approval = { approvalId: 'ab'.repeat(16), approvalUrl: 'http://localhost:4002/approve/id#browser', requesterToken: 'cd'.repeat(32), expiresAt: new Date(Date.now()+600_000).toISOString() };
       const fetchMock = vi.fn()
         .mockResolvedValueOnce(new Response(JSON.stringify({ ...approval, status: 'pending' })))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ ...approval, status: 'approved', circuit, scope: 'test', action, address: human.address })))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ circuit, scope: 'test', action, address: human.address, signature })));
+        // The approval carries the OPRF domain (the approving wallet signs the OPRF request for it too).
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ...approval, status: 'approved', circuit, scope: 'test', action, oprfDomain: 'app.example.com', address: human.address })))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ circuit, scope: 'test', action, oprfDomain: 'app.example.com', address: human.address, signature, oprfRequest: oprf })));
       vi.stubGlobal('fetch', fetchMock);
       const pending = await prepare({ circuit, scope: 'test', action });
       expect(pending.isError).not.toBe(true);
@@ -93,6 +98,9 @@ describe('MCP step-by-step optional actions', () => {
       expect(result.isError, JSON.stringify(result)).not.toBe(true);
       expect(signer.signTypedData).not.toHaveBeenCalled();
       expect(signer.signMessage).not.toHaveBeenCalled();
+      // The OPRF step gets the approval's OprfRequest signature, not the local signer.
+      expect(vi.mocked(prepareOprf).mock.calls.at(-1)![1]).toMatchObject({ address: human.address, oprfRequest: oprf });
+      expect(vi.mocked(prepareOprf).mock.calls.at(-1)![1]).not.toHaveProperty('signer');
       expect(prepareInputs).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ circuitId: circuit, userAddress: human.address, userSignature: signature, ...hashTypedAction(action) }));
       const data = JSON.parse(result.content[0].text);
       expect(data.action_hash).toBe(hashTypedAction(action).actionHash);

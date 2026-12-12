@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp, initializeIdentity } from '../src/index.js';
 import { ensureAgentRegistered } from '../src/identity/autoRegister.js';
@@ -25,7 +25,11 @@ const config = {
 } as Config;
 
 describe('identity readiness HTTP integration', () => {
-  beforeEach(() => { vi.clearAllMocks(); });
+  // createApp builds the statement signer when the shell exports
+  // COINBASE_STATEMENT_KMS_KEY (an E2E run does), and this config carries no
+  // attestation endpoints, so the suite must not inherit that variable.
+  beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('COINBASE_STATEMENT_KMS_KEY', undefined); });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   it('starts pending and returns 503 before registration completes', async () => {
     const bundle = createApp(config);

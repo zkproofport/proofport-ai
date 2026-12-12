@@ -42,6 +42,11 @@ STAMP="$(cd "$AI_DIR" && npx tsx scripts/circuits-source.ts --checkout "$CHECKOU
 CIRCUIT_LIST="$(cd "$AI_DIR" && npx tsx scripts/print-circuit-dirs.ts)"
 [ -n "$CIRCUIT_LIST" ] || { echo "[ERROR] Could not read the circuit list from src/config/circuitIds.ts" >&2; exit 1; }
 
+# Start from an empty folder: a circuit removed from the list must not keep
+# riding into the image (removed circuits' folders did until 2026-12-12).
+case "$DEST" in */circuits) ;; *) echo "[ERROR] Refusing to clear '$DEST'" >&2; exit 1 ;; esac
+find "$DEST" -mindepth 1 -maxdepth 1 ! -name .gitkeep -exec rm -rf {} + 2>/dev/null || true
+mkdir -p "$DEST"
 META="$DEST/artifacts-meta.json"
 echo '{}' > "$META.tmp"
 while read -r circuit package circuit_id; do

@@ -126,3 +126,36 @@ describe('explicit approval trusted-proxy configuration', () => {
     }
   });
 });
+
+describe('approval oprfDomain: the name the wallet signs in its OprfRequest', () => {
+  it.each(['app.example', '한국어 서비스 😀', 'a'.repeat(256)])('accepts %j and binds it into the request hash', oprfDomain => {
+    const withDomain = validateApprovalRequest({ ...body, oprfDomain });
+    expect(withDomain.oprfDomain).toBe(oprfDomain);
+    expect(withDomain.requestHash).not.toBe(validateApprovalRequest(body).requestHash);
+    expect(validateApprovalRequest({ ...body, oprfDomain }, false).requestHash).toBe(withDomain.requestHash);
+  });
+  it.each(['', 'a'.repeat(257), 'tab\there', 'nul\u0000', 'zero​width', 5, null])('refuses oprfDomain %j', oprfDomain => {
+    expect(() => validateApprovalRequest({ ...body, oprfDomain })).toThrow();
+  });
+  it('refuses a scope the OPRF nodes would refuse once an oprfDomain is given', () => {
+    expect(() => validateApprovalRequest({ ...body, scope: 'a'.repeat(257) })).not.toThrow();
+    expect(() => validateApprovalRequest({ ...body, scope: 'a'.repeat(257), oprfDomain: 'app.example' })).toThrow(/Scope cannot name an OPRF request/);
+  });
+  it('refuses creation without oprfDomain on a request-proof network before storage is touched', async () => {
+    let touched = false;
+    const server = express();
+    server.use('/api/v1/action-approvals', createActionApprovalRouter({ origin: 'https://approval.example', oprfEnvironment: 'staging',
+      redis: { eval: async () => { touched = true; throw Error('unreachable'); } } as never }));
+    const response = await request(server).post('/api/v1/action-approvals').send(body);
+    expect(response.status).toBe(400);
+    expect(response.body.message).toMatch(/send oprfDomain/);
+    expect(touched).toBe(false);
+  });
+  it.each([['staging', true], ['local', true], ['production', false], [undefined, false]] as const)('oprfRequestRequired(%s) for every action circuit is %s', async (env, want) => {
+    const { oprfRequestRequired } = await import('../../src/approval/validation.js');
+    for (const id of ['coinbase_attestation', 'coinbase_country_attestation', 'giwa_attestation', 'human_passport_score'] as const) {
+      expect(oprfRequestRequired(env, id)).toBe(want);
+    }
+    expect(oprfRequestRequired('staging', 'oidc_domain_attestation' as never)).toBe(false);
+  });
+});

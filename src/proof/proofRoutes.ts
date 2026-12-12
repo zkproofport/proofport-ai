@@ -149,6 +149,9 @@ const STATEMENT_REFUSAL_STATUS: Record<string, number> = {
   COINBASE_ATTESTATION_EXPIRED: 403,
   COINBASE_COUNTRY_UNREADABLE: 403,
   COINBASE_COUNTRY_MISMATCH: 403,
+  NO_GIWA_ATTESTATION: 403,
+  GIWA_ATTESTATION_REVOKED: 403,
+  GIWA_ATTESTATION_EXPIRED: 403,
   OIDC_TOKEN_REFUSED: 400,
   OIDC_PROVIDER_KEY_INVALID: 400,
   OIDC_PROVIDER_KEY_UNPUBLISHED: 403,
@@ -702,9 +705,9 @@ export function createProofRoutes(deps: ProofRoutesDeps): Router {
         }
       }
 
-      // Coinbase v2 (KYC and Country): read the attestation on chain and sign
-      // the revocation statement BEFORE any payment is taken, so a revoked or
-      // unattested wallet, or (Country)
+      // v2 attestation circuits (Coinbase KYC and Country, GIWA KYC): read the
+      // attestation on chain and sign the revocation statement BEFORE any
+      // payment is taken, so a revoked, expired or unattested wallet, or (Country)
       // a transaction whose country the current attestation does not name, is
       // refused for free. The statement is bound to this request's digest and
       // scope.
@@ -766,7 +769,7 @@ export function createProofRoutes(deps: ProofRoutesDeps): Router {
           if (e instanceof StatementRefusal) {
             const status = STATEMENT_REFUSAL_STATUS[e.code];
             if (!status) throw new Error(`Unmapped statement refusal ${e.code}: ${e.message}`);
-            log.warn({ action: 'prove.coinbase.statement_refused', circuit: circuitId, code: e.code }, 'Coinbase statement refused');
+            log.warn({ action: 'prove.attestation.statement_refused', circuit: circuitId, code: e.code }, 'Attestation statement refused');
             res.status(status).json({ error: e.code, message: e.message });
             return;
           }

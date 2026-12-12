@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { getAddress, TypedDataEncoder } from 'ethers';
 import { validateTypedAction, type TypedAction } from '@zkproofport-app/core/typedAction';
 import { circuitActionBinding } from '@zkproofport-app/core/circuits';
+import { OPRF_EIP712_DOMAIN, OPRF_REQUEST_STATEMENT, OPRF_REQUEST_TYPES, oprfNameError } from '@zkproofport-app/core/oprf';
 import { PROVABLE_CIRCUIT_IDS, resolveCircuitName, type CircuitId } from '../config/circuitIds.js';
+import { getPinnedOprfKeyHash, isOprfCircuitId, type OprfEnvironment } from '../config/oprfKeyHashes.js';
 
 /** Provable circuits core lets bind an action; the approval page serves only these. */
 const ACTION_CIRCUITS = (): CircuitId[] => PROVABLE_CIRCUIT_IDS.filter(id => circuitActionBinding(id) !== 'none');
@@ -61,17 +63,60 @@ function canonical(value: unknown): string {
 export interface ApprovalRequest {
   /** As the caller sent it (canonical id or the SDK's alias); stored and echoed unchanged. */
   circuit: string; scope: string; action: TypedAction; expectedSigner?: string;
+  /**
+   * The OPRF nullifier's domain name. With it the wallet also signs the
+   * EIP-712 OprfRequest for (oprfDomain, scope) in the same session, which a
+   * request-proof OPRF network needs before it answers.
+   */
+  oprfDomain?: string;
+  /** The canonical circuit id the caller's name resolved to. */
+  circuitId: CircuitId;
   requestHash: string; domainSeparator: string; actionHash: string; digest: string;
+}
+
+/**
+ * Whether this server's OPRF network for `circuitId` authorizes a request
+ * only with the wallet's signed OprfRequest (every wallet circuit with a
+ * pinned key in this environment). Unset or production: no network answers,
+ * so nothing is asked of the wallet for it.
+ */
+export function oprfRequestRequired(environment: OprfEnvironment | undefined, circuitId: CircuitId): boolean {
+  if (environment === undefined || !isOprfCircuitId(circuitId)) return false;
+  try { getPinnedOprfKeyHash(environment, circuitId); return true; } catch { return false; }
+}
+
+/**
+ * The OprfRequest the approval page asks the wallet to sign, without its
+ * deadline (the page sets it when the person approves): the same domain,
+ * types and statement the OPRF nodes check, from core.
+ */
+export function oprfRequestTemplate(oprfDomain: string, scope: string) {
+  return {
+    domain: { ...OPRF_EIP712_DOMAIN },
+    types: {
+      EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }],
+      OprfRequest: OPRF_REQUEST_TYPES.OprfRequest.map(f => ({ ...f })),
+    },
+    primaryType: 'OprfRequest' as const,
+    message: { statement: OPRF_REQUEST_STATEMENT, domainName: oprfDomain, scopeName: scope },
+  };
 }
 export function validateApprovalRequest(value: unknown, creating = true): ApprovalRequest {
   boundedJson(value);
   const body = object(value, 'Approval request');
-  exactKeys(body, creating ? ['circuit', 'scope', 'action', 'expectedSigner'] : ['circuit', 'scope', 'action']);
+  exactKeys(body, creating ? ['circuit', 'scope', 'action', 'expectedSigner', 'oprfDomain'] : ['circuit', 'scope', 'action', 'oprfDomain']);
   const circuitId = resolveCircuitName(body.circuit);
   if (!circuitId || circuitActionBinding(circuitId) === 'none') {
     invalid(`Human action approval supports only circuits that bind an action: ${ACTION_CIRCUITS().join(', ')}.`);
   }
   if (typeof body.scope !== 'string' || !body.scope.trim() || Buffer.byteLength(body.scope) > 1024) invalid('Scope must contain between 1 and 1024 UTF-8 bytes.');
+  if (body.oprfDomain !== undefined) {
+    // The wallet signs both names in the OprfRequest; the nodes' rules apply to both.
+    const domainWhy = oprfNameError(body.oprfDomain);
+    if (domainWhy !== null) invalid(`oprfDomain cannot name an OPRF request (${domainWhy}).`);
+    const scopeWhy = oprfNameError(body.scope);
+    if (scopeWhy !== null) invalid(`Scope cannot name an OPRF request (${scopeWhy}).`);
+  }
   const sharedError = validateTypedAction(body.action);
   if (sharedError) invalid(sharedError);
   const action = body.action as TypedAction;
@@ -110,9 +155,12 @@ export function validateApprovalRequest(value: unknown, creating = true): Approv
     const domainSeparator = TypedDataEncoder.hashDomain(action.domain);
     const actionHash = encoder.hash(action.message);
     const digest = TypedDataEncoder.hash(action.domain, action.types, action.message);
-    const immutable = JSON.parse(JSON.stringify({ circuit: body.circuit, scope: body.scope, action }));
+    const immutable = JSON.parse(JSON.stringify({
+      circuit: body.circuit, scope: body.scope, action,
+      ...(body.oprfDomain === undefined ? {} : { oprfDomain: body.oprfDomain }),
+    }));
     const expectedSigner = body.expectedSigner === undefined ? undefined : approvalAddress(body.expectedSigner);
-    return { ...immutable, ...(expectedSigner === undefined ? {} : { expectedSigner }), requestHash: sha256(canonical(immutable)), domainSeparator, actionHash, digest };
+    return { ...immutable, ...(expectedSigner === undefined ? {} : { expectedSigner }), circuitId: circuitId!, requestHash: sha256(canonical(immutable)), domainSeparator, actionHash, digest };
   } catch (error) {
     if (error instanceof ApprovalError) throw error;
     return invalid('Action cannot be encoded as the declared EIP-712 data.');

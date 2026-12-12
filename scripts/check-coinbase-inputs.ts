@@ -4,7 +4,7 @@
  * payment: the steps of a real request, called directly.
  *
  *   npx tsx scripts/check-coinbase-inputs.ts <coinbase_attestation_v2.json> \
- *     [--prove <bb>] [--save <dir>]
+ *     [--prove <bb>] [--save <dir>] [--service <proving service URL>]
  *
  * 1. the attested wallet (ATTESTATION_KEY in .env.test) signs signal_hash and
  *    the customer SDK's prepareInputs builds the request (EAS lookup on Base);
@@ -22,6 +22,11 @@
  * scripts/check-image-prover.sh takes through WITNESS_DIR, the proof what the
  * circuits repo's scripts/verify-onchain.sh takes).
  *
+ * --service names the proving service whose POST /api/v1/oprf/request-proof
+ * proves the OPRF request (required when OPRF_ENVIRONMENT is staging or
+ * local, whose network authorizes a request by a request proof), e.g. the
+ * local container at http://localhost:4002.
+ *
  * Needs COINBASE_STATEMENT_KMS_KEY and credentials allowed to sign with it
  * (GOOGLE_APPLICATION_CREDENTIALS or gcloud application-default), like
  * scripts/check-oidc-inputs.ts; BASE_RPC_URL and EAS_GRAPHQL_ENDPOINT come
@@ -35,7 +40,8 @@ import { Noir } from '@noir-lang/noir_js';
 import { ethers } from 'ethers';
 import { prepareInputs } from '../packages/sdk/src/inputs.js';
 import { computeSignalHash, newRequestId } from '../packages/sdk/src/signalHash.js';
-import { evaluateOprf, isOprfEnvironment, type PreparedOprf } from '../packages/sdk/src/oprf/index.js';
+import { evaluateOprf, getOprfNetwork, isOprfEnvironment, type PreparedOprf } from '../packages/sdk/src/oprf/index.js';
+import { EthersWalletSigner } from '../packages/sdk/src/signer.js';
 import { prepareServerStatement, easAttestationReader, statementSignerFromEnv } from '../src/input/coinbaseStatement.js';
 import { hexToBytes, type CircuitParams } from '../src/input/inputBuilder.js';
 import { formatAttestationInputs } from '../src/prover/inputFormatter.js';
@@ -44,10 +50,10 @@ import { CIRCUIT_IDS } from '../src/config/circuitIds.js';
 
 const circuitPath = process.argv[2];
 if (!circuitPath) {
-  throw new Error('Usage: npx tsx scripts/check-coinbase-inputs.ts <coinbase_attestation_v2.json> [--prove <bb>] [--save <dir>]');
+  throw new Error('Usage: npx tsx scripts/check-coinbase-inputs.ts <coinbase_attestation_v2.json> [--prove <bb>] [--save <dir>] [--service <url>]');
 }
 const flags = process.argv.slice(3);
-const KNOWN = ['--prove', '--save'];
+const KNOWN = ['--prove', '--save', '--service'];
 for (let i = 0; i < flags.length; i += 2) {
   if (!KNOWN.includes(flags[i])) throw new Error(`Unknown option ${flags[i]}. Known: ${KNOWN.join(', ')}`);
   if (!flags[i + 1] || flags[i + 1].startsWith('--')) throw new Error(`${flags[i]} needs a value`);
@@ -55,6 +61,9 @@ for (let i = 0; i < flags.length; i += 2) {
 const flagValue = (name: string) => { const at = flags.indexOf(name); return at === -1 ? undefined : flags[at + 1]; };
 const proveBb = flagValue('--prove');
 const saveDir = flagValue('--save');
+// The proving service that proves the OPRF request (staging/local networks
+// authorize a request by a request-auth proof), e.g. http://localhost:4002.
+const service = flagValue('--service');
 
 function readEnvFile(file: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -90,13 +99,22 @@ const scope = 'check:coinbase-inputs';
 const requestId = newRequestId();
 const signature = await wallet.signMessage(computeSignalHash({ scope, circuitId, requestId }));
 // The OPRF nullifier from the network of OPRF_ENVIRONMENT (staging/local:
-// the public test network; production has none and is refused by name).
+// the staging network, by request proof; production has none and is refused
+// by name).
 const oprfEnvironment = setting('OPRF_ENVIRONMENT');
 if (!isOprfEnvironment(oprfEnvironment)) throw new Error(`OPRF_ENVIRONMENT '${oprfEnvironment}' is not one of production, staging, local`);
 const oprfDomain = 'check-coinbase-inputs.zkproofport.app';
 const prepared: PreparedOprf = {
   environment: oprfEnvironment, circuitId, address: wallet.address, oprfDomain, scope,
-  inputs: await evaluateOprf({ environment: oprfEnvironment, circuitId, address: wallet.address, domainName: oprfDomain, scopeName: scope }),
+  inputs: await evaluateOprf({
+    environment: oprfEnvironment, circuitId, address: wallet.address, domainName: oprfDomain, scopeName: scope,
+    ...(getOprfNetwork(oprfEnvironment, circuitId).auth.kind === 'request-proof' && {
+      authorize: {
+        config: { baseUrl: service ?? (() => { throw new Error(`--service <proving service URL> is required: the '${oprfEnvironment}' OPRF network for ${circuitId} authorizes a request by a request proof.`); })() },
+        signer: new EthersWalletSigner(wallet),
+      },
+    }),
+  }),
 };
 const cb = await prepareInputs({ baseUrl: 'http://unused.invalid' }, {
   circuitId, userAddress: wallet.address, userSignature: signature, scope, requestId, oprf: prepared,

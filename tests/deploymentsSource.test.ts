@@ -64,7 +64,7 @@ describe('verifier records follow the pinned circuits commit', () => {
       const chain = /\/(\d+)\/run-latest\.json$/.exec(url)?.[1] ?? '';
       const circuit = Object.entries({
         DeployCoinbaseAttestationV2: 'coinbase_attestation', DeployCoinbaseCountryAttestationV2: 'coinbase_country_attestation',
-        DeployOidcDomainAttestation: 'oidc_domain_attestation', DeployGiwaAttestation: 'giwa_attestation',
+        DeployOidcDomainAttestation: 'oidc_domain_attestation', DeployGiwaAttestationV2: 'giwa_attestation',
         DeployHumanPassportScore: 'human_passport_score',
       }).find(([script]) => url.includes(`/${script}.s.sol/`))?.[1] as string;
       const fallback = FALLBACK_VERIFIERS[chain]?.[circuit as 'giwa_attestation'];
@@ -82,7 +82,7 @@ describe('verifier records follow the pinned circuits commit', () => {
     await syncDeployments('testnet');
 
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
-    expect(urls).toContain(`${PINNED}/broadcast/DeployGiwaAttestation.s.sol/91342/run-latest.json`);
+    expect(urls).toContain(`${PINNED}/broadcast/DeployGiwaAttestationV2.s.sol/91342/run-latest.json`);
     expect(getVerifierAddress('giwa_attestation', '91342')).toBe(ADDR);
   });
 });

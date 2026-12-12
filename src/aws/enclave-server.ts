@@ -73,9 +73,11 @@ const CIRCUITS: Record<CircuitId, { dir: string; bytecode: string; vk: string }>
     bytecode: 'coinbase_country_attestation_v2.json',
     vk: 'vk/vk',
   },
+  // v2 (package giwa_attestation_v2), with the server statement: an
+  // E2E-encrypted GIWA request is refused like a Coinbase one.
   [CIRCUIT_IDS.GIWA_ATTESTATION]: {
-    dir: 'giwa-attestation',
-    bytecode: `${CIRCUIT_IDS.GIWA_ATTESTATION}.json`,
+    dir: 'giwa-attestation-v2',
+    bytecode: 'giwa_attestation_v2.json',
     vk: 'vk/vk',
   },
   // Listed so the record stays exhaustive; never proved here. Its issuance is

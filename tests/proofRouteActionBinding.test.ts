@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createProofRoutes } from '../src/proof/proofRoutes.js';
 import type { Config } from '../src/config/index.js';
 import { oprfWireInputs } from './helpers/oprfInputs.js';
+import { testStatementDeps } from './helpers/statementDeps.js';
 
 const prove = vi.hoisted(() => vi.fn(async () => ({ proof: '0x11', publicInputs: '0x22', proofWithInputs: '0x1122' })));
 vi.mock('../src/prover/bbProver.js', () => ({ BbProver: class { prove = prove; } }));
@@ -13,7 +14,7 @@ const config = {
   oprfEnvironment: 'staging',
 } as Config;
 const inputs = {
-  signal_hash: '0x' + '11'.repeat(32), ...oprfWireInputs(),
+  signal_hash: '0x' + '11'.repeat(32), ...oprfWireInputs({}, 'giwa_attestation'),
   merkle_root: '0x' + '44'.repeat(32), user_address: '0x' + '55'.repeat(20), raw_transaction: '0x00',
   signature: '0x' + '66'.repeat(65), user_pubkey_x: '0x' + '77'.repeat(32), user_pubkey_y: '0x' + '88'.repeat(32),
 };
@@ -21,7 +22,8 @@ const pair = { domain_separator: '0x' + 'aa'.repeat(32), action_hash: '0x' + 'bb
 async function submit(circuit: string, extra: Record<string, unknown> = {}) {
   const app = express();
   app.use(express.json());
-  app.use('/api/v1', createProofRoutes({ config, redis: { getdel: async () => circuit } as never }));
+  // giwa_attestation v2 signs a status statement before proving; the reader and signer here answer it.
+  app.use('/api/v1', createProofRoutes({ config, redis: { getdel: async () => circuit } as never, statement: testStatementDeps() }));
   return request(app).post('/api/v1/prove').set('X-Payment-Nonce', 'test-nonce').send({ circuit, inputs: { ...inputs, ...extra } });
 }
 beforeEach(() => prove.mockClear());
@@ -74,14 +76,21 @@ describe('the removed arc_eligibility circuit', () => {
 });
 
 describe('encrypted proof response metadata', () => {
-  it.each(['giwa_attestation'])('%s does not claim to be a Google login', async circuit => {
+  // This guarded that an encrypted response's proofType names the circuit,
+  // not Google, using GIWA -- the last circuit the enclave proved. GIWA v2
+  // needs a server-signed statement over plaintext, so every circuit now
+  // refuses an encrypted payload before the enclave is reached; the guard
+  // becomes: the enclave is never asked.
+  it('an encrypted giwa_attestation request is refused before the enclave, so it cannot be labelled at all', async () => {
+    const proveEncrypted = vi.fn();
     const app = express();
     app.use(express.json());
-    app.use('/api/v1', createProofRoutes({ config: { ...config, teeMode: 'nitro' }, redis: { getdel: async () => circuit } as never,
-      teeProvider: { proveEncrypted: async () => ({ type: 'proof', proof: '0x11', publicInputs: ['0x22'] }) } as never }));
-    const response = await request(app).post('/api/v1/prove').set('X-Payment-Nonce', 'test-nonce').send({ circuit, encrypted_payload: { keyId: 'opaque' } });
-    expect(response.status).toBe(200);
-    expect(response.body.proofType).toBe(circuit);
+    app.use('/api/v1', createProofRoutes({ config: { ...config, teeMode: 'nitro' }, redis: { getdel: async () => 'giwa_attestation' } as never,
+      teeProvider: { proveEncrypted } as never, statement: testStatementDeps() }));
+    const response = await request(app).post('/api/v1/prove').set('X-Payment-Nonce', 'test-nonce').send({ circuit: 'giwa_attestation', encrypted_payload: { keyId: 'opaque' } });
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe('E2E_UNSUPPORTED');
+    expect(proveEncrypted).not.toHaveBeenCalled();
   });
 });
 

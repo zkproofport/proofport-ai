@@ -179,7 +179,7 @@ describe('coinbase_country_attestation v2 (server statement)', () => {
   const REFUSAL_SCOPE = 'e2e:country-v2:refusal';
   /** One real OPRF evaluation for the E2E wallet, shared by the refusal cases (the server checks shape and key hash). */
   let refusalOprf: sdk.PreparedOprf | undefined;
-  const oprfForRefusals = async () => (refusalOprf ??= await sdk.prepareOprf(config, { circuitId: ID, address: wallet, oprfDomain: E2E_OPRF_DOMAIN, scope: REFUSAL_SCOPE }));
+  const oprfForRefusals = async () => (refusalOprf ??= await sdk.prepareOprf(config, { circuitId: ID, address: wallet, oprfDomain: E2E_OPRF_DOMAIN, scope: REFUSAL_SCOPE, signer: fromPrivateKey(ATTESTATION_KEY!) }));
 
   it('refuses a pre-OPRF request (keccak nullifier, scope_bytes, no OPRF values) before payment', async () => {
     const scopeBytes = ethers.keccak256(ethers.toUtf8Bytes(REFUSAL_SCOPE));

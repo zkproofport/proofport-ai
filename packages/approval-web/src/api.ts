@@ -53,7 +53,9 @@ export class ApprovalApi {
         }
     }
     read(): Promise<ApprovalSession> { return this.request(this.path) as Promise<ApprovalSession>; }
-    approve(address: string, signature: string): Promise<unknown> { return this.request(`${this.path}/approve`, { address, signature }); }
+    approve(address: string, signature: string, oprf?: { signature: string; deadline: number }): Promise<unknown> {
+        return this.request(`${this.path}/approve`, { address, signature, ...(oprf ? { oprfSignature: oprf.signature, oprfDeadline: oprf.deadline } : {}) });
+    }
     reject(): Promise<unknown> { return this.request(`${this.path}/reject`, {}); }
     config(): Promise<{
         walletConnectProjectId?: string;

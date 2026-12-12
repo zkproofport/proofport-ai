@@ -207,7 +207,7 @@ describe('wallet circuits: one field each for oprf_key_hash, domain, scope, null
   it.each([
     ['coinbase_attestation', 133, 128],
     ['coinbase_country_attestation', 155, 150],
-    ['giwa_attestation', 132, 128],
+    ['giwa_attestation', 133, 128],
     ['human_passport_score', 135, 128],
   ] as const)('%s: %i fields, OPRF values from %i', (circuit, count, start) => {
     const hex = buildCoinbasePublicInputsHex({ ...ONE_EACH, fieldCount: count, start });
@@ -219,7 +219,7 @@ describe('wallet circuits: one field each for oprf_key_hash, domain, scope, null
 
   it.each([
     ['coinbase_attestation', 193], ['coinbase_attestation', 132], ['coinbase_attestation', 134],
-    ['coinbase_country_attestation', 215], ['giwa_attestation', 192], ['human_passport_score', 195],
+    ['coinbase_country_attestation', 215], ['giwa_attestation', 192], ['giwa_attestation', 132], ['human_passport_score', 195],
   ] as const)('%s: a %i-field vector (superseded layout or off by one) reads as unknown', (circuit, count) => {
     const hex = buildCoinbasePublicInputsHex({ ...ONE_EACH, fieldCount: count });
     expect(extractScopeFromPublicInputs(hex, circuit)).toBeNull();

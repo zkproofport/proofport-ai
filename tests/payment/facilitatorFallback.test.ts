@@ -56,7 +56,10 @@ beforeEach(async () => {
     }
     json(res, 404, {});
   });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  // Wildcard, like supertest's own listen(0): a 127.0.0.1-only socket can share a
+  // port number with another worker's wildcard one and take its 127.0.0.1 traffic
+  // (measured on macOS 2026-12-12: answered 404 / non-HTTP to other suites).
+  await new Promise<void>(resolve => server.listen(0, resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterEach(async () => {

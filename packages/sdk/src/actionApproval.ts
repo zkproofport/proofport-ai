@@ -1,4 +1,5 @@
-import { getAddress, verifyTypedData } from 'ethers';
+import { getAddress, recoverAddress, verifyTypedData } from 'ethers';
+import { oprfNameError, oprfRequestDigest } from '@zkproofport-app/core/oprf';
 import { hashTypedAction } from './action.js';
 import { CIRCUIT_NAME_MAP, type CircuitName, type ClientConfig, type TypedAction } from './types.js';
 import { circuitBindsAction } from './circuits.js';
@@ -17,6 +18,25 @@ export interface ActionApprovalRequest {
   scope: string;
   action: TypedAction;
   expectedSigner?: string;
+  /**
+   * The OPRF nullifier's domain name. Sent with the request so the approving
+   * wallet also signs the OPRF request for (oprfDomain, scope) in the same
+   * session, where the service's OPRF network needs one.
+   */
+  oprfDomain?: string;
+}
+
+/** The approving wallet's signature over the EIP-712 OprfRequest, and its deadline (unix seconds). */
+export interface ApprovedOprfRequest {
+  signature: string;
+  deadline: number;
+}
+
+/** What a consumed approval yields: the approving wallet, its action signature and, where asked, its OprfRequest signature. */
+export interface ApprovedAction {
+  address: string;
+  signature: string;
+  oprfRequest?: ApprovedOprfRequest;
 }
 
 export type ActionApprovalState = 'pending' | 'approved' | 'rejected' | 'consumed' | 'expired';
@@ -85,6 +105,7 @@ function snapshotRequest(request: ActionApprovalRequest): ActionApprovalRequest 
     const copy = structuredClone(request);
     if (!Object.hasOwn(CIRCUIT_NAME_MAP, copy.circuit) || !circuitBindsAction(CIRCUIT_NAME_MAP[copy.circuit])) throw invalid();
     if (typeof copy.scope !== 'string' || !copy.scope.trim()) throw invalid();
+    if (copy.oprfDomain !== undefined && (oprfNameError(copy.oprfDomain) !== null || oprfNameError(copy.scope) !== null)) throw invalid();
     canonical(copy.action);
     hashTypedAction(copy.action);
     if (copy.expectedSigner !== undefined) copy.expectedSigner = address(copy.expectedSigner);
@@ -119,6 +140,7 @@ function assertLive(approval: ActionApproval): void {
 
 function assertRequest(response: Record<string, unknown>, request: ActionApprovalRequest): void {
   if (response.circuit !== request.circuit || response.scope !== request.scope || canonical(response.action) !== canonical(request.action)) throw invalid();
+  if (response.oprfDomain !== request.oprfDomain) throw invalid();
   // Also revalidate the EIP-712 schema and digest of the independently received action.
   try {
     const actual = hashTypedAction(response.action as TypedAction);
@@ -167,7 +189,8 @@ export async function getActionApprovalStatus(config: ClientConfig, approval: Ac
   const state = response.status;
   if (state !== 'pending' && state !== 'approved' && state !== 'rejected' && state !== 'consumed' && state !== 'expired') throw invalid();
   const request = snapshotRequest({ circuit: response.circuit, scope: response.scope, action: response.action,
-    ...(response.expectedSigner !== undefined && { expectedSigner: response.expectedSigner }) } as ActionApprovalRequest);
+    ...(response.expectedSigner !== undefined && { expectedSigner: response.expectedSigner }),
+    ...(response.oprfDomain !== undefined && { oprfDomain: response.oprfDomain }) } as ActionApprovalRequest);
   const signer = response.address === undefined ? undefined : address(response.address);
   if (state === 'approved' && !signer) throw invalid();
   if (signer && request.expectedSigner && signer !== request.expectedSigner) throw invalid();
@@ -179,12 +202,13 @@ export async function getActionApprovalStatus(config: ClientConfig, approval: Ac
  * Consume once and cryptographically check the returned signature against the
  * caller's frozen action. A lost response must be inspected, never auto-retried.
  */
-export async function consumeActionApproval(config: ClientConfig, request: ActionApprovalRequest, approval: ActionApproval): Promise<{ address: string; signature: string }> {
+export async function consumeActionApproval(config: ClientConfig, request: ActionApprovalRequest, approval: ActionApproval): Promise<ApprovedAction> {
   const frozen = snapshotRequest(request);
   const handle = snapshotApproval(approval);
   assertLive(handle);
   const response = await api(config, `/${encodeURIComponent(handle.approvalId)}/consume`, 'POST', handle.requesterToken,
-    { circuit: frozen.circuit, scope: frozen.scope, action: frozen.action });
+    { circuit: frozen.circuit, scope: frozen.scope, action: frozen.action,
+      ...(frozen.oprfDomain !== undefined && { oprfDomain: frozen.oprfDomain }) });
   assertLive(handle);
   assertRequest(response, frozen);
   const signer = address(response.address);
@@ -194,11 +218,32 @@ export async function consumeActionApproval(config: ClientConfig, request: Actio
     const recovered = verifyTypedData(frozen.action.domain, frozen.action.types, frozen.action.message, response.signature);
     if (getAddress(recovered) !== signer) throw invalid();
   } catch { throw invalid(); }
-  return { address: signer, signature: response.signature };
+  const oprfRequest = approvedOprfRequest(response.oprfRequest, frozen, signer);
+  return { address: signer, signature: response.signature, ...(oprfRequest && { oprfRequest }) };
+}
+
+/**
+ * The OprfRequest signature a consumed approval carries, checked against the
+ * caller's own (oprfDomain, scope) and the approving wallet. Absent is
+ * allowed (the service needed none); present without an oprfDomain, or for
+ * anything else, is not.
+ */
+function approvedOprfRequest(value: unknown, frozen: ActionApprovalRequest, signer: string): ApprovedOprfRequest | undefined {
+  if (value === undefined) return undefined;
+  if (frozen.oprfDomain === undefined) throw invalid();
+  const item = object(value);
+  if (Object.keys(item).sort().join(',') !== 'deadline,signature') throw invalid();
+  const { signature, deadline } = item;
+  if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) throw invalid();
+  if (typeof deadline !== 'number' || !Number.isSafeInteger(deadline) || deadline <= 0) throw invalid();
+  try {
+    if (getAddress(recoverAddress(oprfRequestDigest(frozen.oprfDomain, frozen.scope, deadline), signature)) !== signer) throw invalid();
+  } catch { throw invalid(); }
+  return { signature, deadline };
 }
 
 /** Resume an approved action, or yield a handle for human review before any proof work. */
-export async function resolveActionApproval(config: ClientConfig, request: ActionApprovalRequest, approval?: ActionApproval): Promise<{ address: string; signature: string }> {
+export async function resolveActionApproval(config: ClientConfig, request: ActionApprovalRequest, approval?: ActionApproval): Promise<ApprovedAction> {
   const frozen = snapshotRequest(request);
   if (!approval) throw new ActionApprovalRequiredError(await createActionApproval(config, frozen));
   const handle = snapshotApproval(approval);

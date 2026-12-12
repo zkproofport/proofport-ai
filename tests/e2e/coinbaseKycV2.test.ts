@@ -87,7 +87,7 @@ describe('coinbase_attestation v2 (server statement signed with Cloud KMS)', () 
     const scope = `e2e:coinbase-v2:${Date.now()}`;
     const before = Math.floor(Date.now() / 1000);
     const requestId = sdk.newRequestId();
-    const oprf = await sdk.prepareOprf(config, { circuitId: ID, address: wallet, oprfDomain: E2E_OPRF_DOMAIN, scope });
+    const oprf = await sdk.prepareOprf(config, { circuitId: ID, address: wallet, oprfDomain: E2E_OPRF_DOMAIN, scope, signer });
     expect(oprf.environment).toBe(environment);
     const signalHash = sdk.computeSignalHash({ scope, circuitId: ID, requestId });
     const signature = await signer.signMessage(signalHash);
@@ -152,7 +152,7 @@ describe('coinbase_attestation v2 (server statement signed with Cloud KMS)', () 
   /** One real OPRF evaluation for the E2E wallet, shared by the refusal cases (the server checks shape and key hash). */
   let refusalOprf: sdk.PreparedOprf | undefined;
   async function oprfFor(scope: string): Promise<Record<string, string>> {
-    refusalOprf ??= await sdk.prepareOprf(config, { circuitId: ID, address: wallet, oprfDomain: E2E_OPRF_DOMAIN, scope });
+    refusalOprf ??= await sdk.prepareOprf(config, { circuitId: ID, address: wallet, oprfDomain: E2E_OPRF_DOMAIN, scope, signer });
     return { ...refusalOprf.inputs };
   }
 

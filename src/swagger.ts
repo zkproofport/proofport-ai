@@ -753,6 +753,69 @@ export function buildSwaggerSpec(baseUrl: string, agentName = 'ZKProofport prove
         },
       },
     },
+    '/api/v1/oprf/request-proof': {
+      post: {
+        operationId: 'proveOprfRequest',
+        summary: 'Prove that an OPRF request belongs to the wallet that signed it',
+        description:
+          'Some OPRF networks evaluate a request only with a proof that the blinded query belongs to the wallet that signed the request ' +
+          '(EIP-712 OprfRequest: statement, domainName, scopeName, deadline). The client SDK and the MCP tools call this endpoint inside ' +
+          'their OPRF step; an agent never calls it directly. The server checks everything the network will check before proving: the names ' +
+          '(1-256 UTF-8 bytes, no control or format characters), the deadline (at most 600 s ahead, at least 30 s away), the signature ' +
+          '(recovers to `address`), and that `blindedQuery` is `beta` times the encoded query of that wallet and names. No payment; rate ' +
+          'limited per client. Refused with 503 when this server proves in an enclave.',
+        tags: ['Proof Generation'],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['circuit', 'address', 'domainName', 'scopeName', 'deadline', 'signature', 'beta', 'blindedQuery'],
+                properties: {
+                  circuit: { type: 'string', description: 'Canonical id of the wallet credential circuit the nullifier is for.' },
+                  address: { type: 'string', description: 'The wallet, 0x + 40 hex.' },
+                  domainName: { type: 'string', description: 'The OPRF domain exactly as the wallet signed it.' },
+                  scopeName: { type: 'string', description: 'The OPRF scope exactly as the wallet signed it.' },
+                  deadline: { type: 'integer', description: 'The signed deadline, unix seconds.' },
+                  signature: { type: 'string', description: 'The wallet\'s 65-byte signature over the OprfRequest, 0x + 130 hex, low s.' },
+                  beta: { type: 'string', description: 'The blinding factor, 0x + 64 hex, non-zero, below the BabyJubJub subgroup order.' },
+                  blindedQuery: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['x', 'y'],
+                    properties: { x: { type: 'string' }, y: { type: 'string' } },
+                    description: 'The point sent to the OPRF nodes, each coordinate 0x + 64 hex below the field modulus.',
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'The request proof and its public inputs',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    version: { type: 'string', enum: ['request-auth-v1'] },
+                    proof: { type: 'string', description: '0x + hex, 9,152 bytes.' },
+                    publicInputs: { type: 'array', items: { type: 'string' }, minItems: 36, maxItems: 36 },
+                  },
+                },
+              },
+            },
+          },
+          '400': { description: 'INVALID_REQUEST (`field` names which), UNKNOWN_CIRCUIT, OPRF_REQUEST_DEADLINE, OPRF_REQUEST_SIGNER_MISMATCH or OPRF_BLINDED_QUERY_MISMATCH.' },
+          '413': { description: 'REQUEST_TOO_LARGE: the body exceeds 4 KiB.' },
+          '429': { description: 'RATE_LIMITED, with Retry-After.' },
+          '503': { description: 'OPRF_NOT_CONFIGURED, OPRF_UNAVAILABLE, PROVER_BUSY (Retry-After), RATE_LIMIT_UNAVAILABLE or REQUEST_PROOF_UNAVAILABLE (enclave mode).' },
+        },
+      },
+    },
     '/api/v1/guide/{circuit}': {
       get: {
         summary: 'Get circuit proof generation guide',

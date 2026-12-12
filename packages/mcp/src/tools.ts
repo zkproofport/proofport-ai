@@ -461,12 +461,15 @@ RETURNS: awaiting_approval or the full ProofResult with proof bytes, public inpu
           ? await approvals.load(config, params.approval_id, 'prepare_inputs', request)
           : undefined;
         const authorization = action
-          ? await resolveActionApproval(config, { circuit: params.circuit, scope, action }, actionApproval)
+          ? await resolveActionApproval(config, { circuit: params.circuit, scope, action, oprfDomain }, actionApproval)
           : undefined;
         const userAddress = authorization ? authorization.address : await signer.getAddress();
         // The OPRF nullifier, before the wallet signs: a service or network
-        // that cannot answer costs no signature.
-        const oprf = await prepareOprf(config, { circuitId, address: userAddress, oprfDomain, scope });
+        // that cannot answer costs no signature. With an approval, the
+        // approving wallet signed the OPRF request in the same session.
+        const oprf = await prepareOprf(config, authorization
+          ? { circuitId, address: userAddress, oprfDomain, scope, oprfRequest: authorization.oprfRequest }
+          : { circuitId, address: userAddress, oprfDomain, scope, signer });
         // Without an action the wallet signs keccak256(scope ++ circuitId ++
         // requestId): no wallet address in it.
         const userSignature = authorization

@@ -47,10 +47,15 @@ const read = (inputs: unknown, env: 'staging' | 'local' | 'production' | undefin
   readOprfInputs(env, circuit, inputs);
 
 describe('readOprfInputs accepts', () => {
-  it.each(['coinbase_attestation', 'coinbase_country_attestation', 'giwa_attestation', 'human_passport_score'])(
-    'the recorded network answer for %s in staging and local', (circuit) => {
-      expect(read(oprfWireInputs(), 'staging', circuit)).toEqual(oprfParams());
-      expect(read(oprfWireInputs(), 'local', circuit)).toEqual(oprfParams());
+  it.each(['coinbase_attestation', 'coinbase_country_attestation', 'giwa_attestation', 'human_passport_score'] as const)(
+    'the recorded staging network answer for %s in staging and local', (circuit) => {
+      expect(read(oprfWireInputs({}, circuit), 'staging', circuit)).toEqual(oprfParams(circuit));
+      expect(read(oprfWireInputs({}, circuit), 'local', circuit)).toEqual(oprfParams(circuit));
+    });
+
+  it.each(['coinbase_country_attestation', 'giwa_attestation', 'human_passport_score'] as const)(
+    'refuses the coinbase_attestation answer for %s: every proof type has its own key', (circuit) => {
+      expect(() => read(oprfWireInputs(), 'staging', circuit)).toThrow(/is not the key hash pinned/);
     });
 
   it('exactly the eleven keys, ignoring others', () => {

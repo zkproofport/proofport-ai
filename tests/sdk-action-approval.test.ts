@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Wallet, TypedDataEncoder } from 'ethers';
+import { oprfRequestTypedData } from '@zkproofport-app/core/oprf';
 import { generateProof } from '../packages/sdk/src/flow.js';
 import type { ProofParams, TypedAction } from '../packages/sdk/src/types.js';
 import {
@@ -39,8 +40,19 @@ const action: TypedAction = {
   message: { terms: { amount: '90071992547409930000', enabled: false, nonce: '0' }, labels: ['한글🙂', '<script>inert</script>'] },
 };
 const request = { circuit: 'giwa_attestation' as const, scope: 'vault-session', oprfDomain: 'vault.example', action };
-/** What the approval service is sent: the action request, without the OPRF domain (it is not part of what the human approves). */
-const approvalBody = { circuit: request.circuit, scope: request.scope, action };
+/**
+ * What the approval service is sent: the action request WITH the OPRF domain,
+ * since the approving wallet also signs the OPRF request for (oprfDomain,
+ * scope) in the same session.
+ */
+const approvalBody = { circuit: request.circuit, scope: request.scope, action, oprfDomain: request.oprfDomain };
+/** The approving wallet's OprfRequest signature, as the consume response carries it. */
+const OPRF_DEADLINE = 4_102_444_000; // 2100-01-01, far enough that the presigned check never sees it expire in tests
+async function oprfApproval(wallet = human, overrides: { domainName?: string; scopeName?: string; deadline?: number } = {}) {
+  const deadline = overrides.deadline ?? OPRF_DEADLINE;
+  const t = oprfRequestTypedData({ domainName: overrides.domainName ?? request.oprfDomain, scopeName: overrides.scopeName ?? request.scope, deadline, nowSeconds: deadline - 100 });
+  return { signature: await wallet.signTypedData(t.domain, { OprfRequest: [...t.types.OprfRequest] }, t.message), deadline };
+}
 const approval = {
   approvalId: 'approval-fixture', approvalUrl: `${config.baseUrl}/approve/approval-fixture#browser-capability`,
   requesterToken: 'requester-capability', expiresAt: '2099-01-01T00:00:00.000Z',
@@ -80,7 +92,7 @@ function transport(overrides: {
       if (consumed) return Response.json({ error: 'consumed' }, { status: 409 });
       consumed = true;
       return Response.json({ ...request, address: human.address,
-        signature: await human.signTypedData(action.domain, action.types, action.message), ...overrides.consumed });
+        signature: await human.signTypedData(action.domain, action.types, action.message), oprfRequest: await oprfApproval(), ...overrides.consumed });
     }
     if (path.endsWith('/prove')) {
       if (!new Headers(init?.headers).has('X-Payment-Nonce')) {
@@ -168,6 +180,48 @@ describe('human approval before action proof work', () => {
     expect(boundary.order).toEqual(['status', 'consume']);
   });
 
+  it('hands the approving wallet\'s OPRF request signature to the OPRF step instead of any local signer', async () => {
+    transport();
+    const keySigner = signer();
+    await prove({ ...request, actionApproval: approval } as ProofParams, keySigner);
+    const { prepareOprf } = await import('../packages/sdk/src/oprf/index.js');
+    const args = vi.mocked(prepareOprf).mock.calls[0][1];
+    expect(args).toMatchObject({ address: human.address, oprfDomain: request.oprfDomain, scope: request.scope, oprfRequest: await oprfApproval() });
+    expect(args).not.toHaveProperty('signer');
+  });
+
+  it.each([
+    ['signed by another wallet', async () => oprfApproval(agent)],
+    ['signed for another OPRF domain', async () => oprfApproval(human, { domainName: 'other.example' })],
+    ['signed for another scope', async () => oprfApproval(human, { scopeName: 'other-scope' })],
+    ['a deadline other than the one signed', async () => ({ ...(await oprfApproval()), deadline: OPRF_DEADLINE + 1 })],
+    ['a deadline that is not an integer', async () => ({ ...(await oprfApproval()), deadline: '4102444000' })],
+    ['a short signature', async () => ({ ...(await oprfApproval()), signature: '0x' + '11'.repeat(64) })],
+    ['an extra field', async () => ({ ...(await oprfApproval()), beta: '0x01' })],
+    ['not an object', async () => 'signed'],
+  ])('rejects a consumed OPRF request %s before inputs or payment', async (_name, make) => {
+    transport({ consumed: { oprfRequest: await make() } });
+    await expect(prove({ ...request, actionApproval: approval } as ProofParams)).rejects.toMatchObject({ code: 'ACTION_APPROVAL_INVALID' });
+    expect(boundary.order).toEqual(['status', 'consume']);
+  });
+
+  it('rejects a consume or status naming another OPRF domain', async () => {
+    transport({ consumed: { oprfDomain: 'other.example' } });
+    await expect(prove({ ...request, actionApproval: approval } as ProofParams)).rejects.toMatchObject({ code: 'ACTION_APPROVAL_INVALID' });
+    expect(boundary.order).toEqual(['status', 'consume']);
+    boundary.order.length = 0;
+    transport({ status: { oprfDomain: undefined } });
+    await expect(prove({ ...request, actionApproval: approval } as ProofParams)).rejects.toMatchObject({ code: 'ACTION_APPROVAL_INVALID' });
+    expect(boundary.order).toEqual(['status']);
+  });
+
+  it('passes no OPRF signature when the service asked for none (absent in the consume response)', async () => {
+    transport({ consumed: { oprfRequest: undefined } });
+    await prove({ ...request, actionApproval: approval } as ProofParams);
+    const { prepareOprf } = await import('../packages/sdk/src/oprf/index.js');
+    expect(vi.mocked(prepareOprf).mock.calls[0][1].oprfRequest).toBeUndefined();
+  });
+
   it('rejects a valid signature from another wallet', async () => {
     transport({ consumed: { signature: await agent.signTypedData(action.domain, action.types, action.message) } });
     await expect(prove({ ...request, actionApproval: approval } as ProofParams)).rejects.toMatchObject({ code: 'ACTION_APPROVAL_INVALID' });
@@ -249,7 +303,7 @@ describe('approval client validation and capabilities', () => {
   it('pins an explicitly requested signer without consulting an agent key', async () => {
     transport({ status: { expectedSigner: human.address } });
     await expect(resolveActionApproval(config, { ...request, expectedSigner: human.address }, approval))
-      .resolves.toEqual({ address: human.address, signature: await human.signTypedData(action.domain, action.types, action.message) });
+      .resolves.toEqual({ address: human.address, signature: await human.signTypedData(action.domain, action.types, action.message), oprfRequest: await oprfApproval() });
   });
 
   it.each([undefined, agent.address, false])('rejects omitted, changed or malformed expected signer (%s)', async expectedSigner => {
@@ -368,7 +422,7 @@ describe('approval client validation and capabilities', () => {
     const snapshot = { ...request, action: emptyAction };
     const signature = await human.signTypedData(emptyAction.domain, emptyAction.types, emptyAction.message);
     transport({ status: snapshot, consumed: { ...snapshot, signature } });
-    await expect(resolveActionApproval(config, snapshot, approval)).resolves.toEqual({ address: human.address, signature });
+    await expect(resolveActionApproval(config, snapshot, approval)).resolves.toEqual({ address: human.address, signature, oprfRequest: await oprfApproval() });
   });
 });
 

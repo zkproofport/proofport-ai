@@ -39,6 +39,8 @@ import { createProofRoutes } from './proof/proofRoutes.js';
 import { easAttestationReader, statementSignerFromEnv } from './input/coinbaseStatement.js';
 import { chainHumanPassportReader } from './input/humanPassport.js';
 import { createActionApprovalRouter, approvalSecurityHeaders } from './approval/routes.js';
+import { createOprfRequestProofRouter } from './oprf/requestProofRoute.js';
+import { BbProver } from './prover/bbProver.js';
 import type { LLMProvider } from './chat/llmProvider.js';
 import { OpenAIProvider } from './chat/openaiClient.js';
 import { GeminiProvider } from './chat/geminiClient.js';
@@ -107,7 +109,15 @@ function createApp(config: Config) {
   // These routes own their small parser and capability auth, before the
   // general parser/optional agent middleware. Approval never authorizes payment.
   app.use('/api/v1/action-approvals', createActionApprovalRouter({ redis, origin: config.a2aBaseUrl,
-    walletConnectProjectId: config.walletConnectProjectId, trustProxyHops: config.approvalTrustProxyHops }));
+    walletConnectProjectId: config.walletConnectProjectId, trustProxyHops: config.approvalTrustProxyHops,
+    oprfEnvironment: config.oprfEnvironment }));
+  // The OPRF request proof owns its small parser too (4 KiB). Free and rate
+  // limited; refused in nitro mode (src/oprf/requestProofRoute.ts).
+  app.use('/api/v1/oprf/request-proof', createOprfRequestProofRouter({
+    config,
+    redis,
+    prover: new BbProver({ bbPath: config.bbPath, circuitsDir: config.circuitsDir }),
+  }));
   app.use('/approval', approvalSecurityHeaders);
   app.get('/approve/:id', approvalSecurityHeaders, (_req, res) => {
     res.sendFile(path.join(__dirname, '..', 'public', 'approval', 'index.html'));
@@ -232,7 +242,10 @@ function createApp(config: Config) {
   // rather than proving without a statement.
   const statement = process.env.COINBASE_STATEMENT_KMS_KEY
     ? {
-        reader: easAttestationReader(config.easGraphqlEndpoint, config.baseRpcUrl),
+        reader: easAttestationReader(config.easGraphqlEndpoint, config.baseRpcUrl, {
+          rpcUrl: config.giwaRpcUrl,
+          explorerUrl: config.giwaExplorerUrl,
+        }),
         signer: statementSignerFromEnv(),
       }
     : undefined;

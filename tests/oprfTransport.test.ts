@@ -48,7 +48,7 @@ function replayFactory() {
 
 describe('replay of a real test-network evaluation', () => {
   it('sends byte-identical frames and reproduces the recorded, verifying answer', async () => {
-    const network = getOprfNetwork(REC.environment);
+    const network = getOprfNetwork(REC.environment, REC.circuitId);
     const { factory, sent } = replayFactory();
     const ex = await runOprfExchange({
       network,
@@ -71,7 +71,7 @@ describe('replay of a real test-network evaluation', () => {
   });
 
   it('a one-bit change in the network\'s round-2 share makes the DLog proof fail', async () => {
-    const network = getOprfNetwork(REC.environment);
+    const network = getOprfNetwork(REC.environment, REC.circuitId);
     const node = REC.nodesUsed[0];
     const original = REC.frames[node].received[1];
     const bytes = unhex(original);
@@ -228,9 +228,64 @@ describe('simulated threshold network', () => {
     const q = { x: 0n, y: 1n };
     const base = { requestId: '0f0e0d0c-0b0a-4908-8706-050403020100', blindedQuery: q, webSocket: sim.factory };
     await expect(runOprfExchange({ ...base, network: { ...sim.network, nodes: [sim.network.nodes[0], sim.network.nodes[0]] } })).rejects.toThrow(/unique/);
-    await expect(runOprfExchange({ ...base, network: { ...sim.network, auth: { kind: 'request-proof', version: 'request-auth-v1' } } })).rejects.toThrow(/not supported/);
+    await expect(runOprfExchange({ ...base, network: { ...sim.network, auth: { kind: 'request-proof', version: 'request-auth-v1', proofType: 'coinbase-kyc' } } })).rejects.toThrow(/needs the signed request/);
+    await expect(runOprfExchange({ ...base, network: { ...sim.network, auth: { kind: 'other' } as never } })).rejects.toThrow(/not supported/);
+    await expect(runOprfExchange({ ...base, network: sim.network, requestAuth: { domainName: 'a', scopeName: 'b', deadline: 1, proof: '0x00' } })).rejects.toThrow(/takes no request proof/);
     await expect(runOprfExchange({ ...base, network: sim.network, requestId: 'NOT-A-UUID' })).rejects.toThrow(/lowercase UUID/);
     await expect(runOprfExchange({ ...base, network: { ...sim.network, nodes: ['http://a.test', 'http://b.test'] } })).rejects.toThrow(/https:\/\/ or wss:\/\//);
     expect(sim.log.opened).toEqual([]);
+  });
+});
+
+describe('request-proof networks: the auth map', () => {
+  const PROOF = '0x' + 'ab'.repeat(9152);
+  const requestAuth = { domainName: '한국어 도메인', scopeName: '🔐 scope', deadline: 2_000_000_000, proof: PROOF };
+  const auth = { kind: 'request-proof' as const, version: 'request-auth-v1' as const, proofType: 'coinbase-kyc' };
+
+  async function run(checkAuth?: Parameters<typeof simulatedNetwork>[0]['checkAuth'], ra: typeof requestAuth = requestAuth) {
+    const sim = simulatedNetwork({ secret: SECRET, auth, checkAuth });
+    const a = blindOprfQuery(oprfQuery({ address: ADDRESS, domain: DOMAIN, scope: SCOPE }), BETA);
+    const ex = await runOprfExchange({
+      network: sim.network, requestId: '0f0e0d0c-0b0a-4908-8706-050403020100',
+      blindedQuery: { x: BigInt(a.x), y: BigInt(a.y) }, webSocket: sim.factory, timeoutMs: 300, requestAuth: ra,
+    });
+    return { sim, ex };
+  }
+
+  it('sends exactly proofType, version, domainName, scopeName, deadline (integer) and proof (text), and no api key', async () => {
+    const { sim } = await run();
+    expect(sim.log.requests.length).toBeGreaterThanOrEqual(2);
+    for (const r of sim.log.requests) {
+      expect(r.auth).toEqual({
+        proofType: 'coinbase-kyc', version: 'request-auth-v1',
+        domainName: '한국어 도메인', scopeName: '🔐 scope', deadline: 2_000_000_000, proof: PROOF,
+      });
+      expect(Object.keys(r.auth as object)).toEqual(['proofType', 'version', 'domainName', 'scopeName', 'deadline', 'proof']);
+      expect(typeof (r.auth as Record<string, unknown>).deadline).toBe('number');
+    }
+  });
+
+  it('every node refusing the request proof (4506) fails the evaluation naming the code', async () => {
+    const err = await run(() => ({ code: 4506, reason: 'request proof does not verify' })).catch(e => e);
+    expect(err).toBeInstanceOf(OprfEvaluationError);
+    expect(err.message).toMatch(/4506/);
+    expect(err.message).toMatch(/request proof does not verify/);
+  });
+
+  it('one node refusing still leaves a threshold', async () => {
+    let n = 0;
+    const { ex } = await run(() => (n++ === 0 ? { code: 4502, reason: 'request deadline has passed' } : null));
+    expect(ex.nodesUsed).toHaveLength(2);
+  });
+
+  it.each([
+    ['a deadline that is not an integer', { deadline: 1.5 }, /non-negative integer/],
+    ['a negative deadline', { deadline: -1 }, /non-negative integer/],
+    ['an uppercase proof', { proof: '0xAB' }, /lowercase hex/],
+    ['a proof without 0x', { proof: 'abab' }, /lowercase hex/],
+    ['an odd-length proof', { proof: '0xabc' }, /lowercase hex/],
+    ['an empty proof', { proof: '0x' }, /lowercase hex/],
+  ])('%s is refused before connecting', async (_l, patch, re) => {
+    await expect(run(undefined, { ...requestAuth, ...patch } as typeof requestAuth)).rejects.toThrow(re);
   });
 });

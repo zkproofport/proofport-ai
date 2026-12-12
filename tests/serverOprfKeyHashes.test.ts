@@ -1,10 +1,12 @@
 /**
- * Core's OPRF key-hash table as the server reads it (src/config/oprfKeyHashes.ts
- * re-exports it), and OPRF_ENVIRONMENT.
+ * The server's OPRF key-hash table (src/config/oprfKeyHashes.ts), and
+ * OPRF_ENVIRONMENT.
  *
- *   rows        staging/local = the test network's key hash recorded in
- *               oprf-vectors.json `network` (byte-identical to core's copy),
- *               for every OPRF circuit; production has NO row
+ *   rows        staging/local = each wallet proof type's key on the staging
+ *               network, as its recorded answer carries it
+ *               (oprf-staging-answers.json); dojang_playground = the public
+ *               test network's key (oprf-vectors.json `network`, core's
+ *               TACEO_TESTNET_OPRF_KEY_HASH); production has NO row
  *   errors      unknown env / production / unknown circuit / circuit without
  *               an OPRF nullifier each named, never another row
  *   env var     unset -> undefined (requests refused later), known names
@@ -23,18 +25,26 @@ import {
 } from '../src/config/oprfKeyHashes.js';
 
 const vectors = createRequire(import.meta.url)('./fixtures/oprf-vectors.json') as { network: { keyHash: string } };
+const staging = createRequire(import.meta.url)('./fixtures/oprf-staging-answers.json') as { answers: Record<string, { keyHash: string }> };
 const KNOWN = ALL_CIRCUIT_IDS as readonly string[];
 
-describe('OPRF key-hash rows (core, as the server reads them)', () => {
+describe('OPRF key-hash rows (the server\'s table)', () => {
   it('the testnet hash is the one the recorded network answer carries', () => {
     expect(TACEO_TESTNET_OPRF_KEY_HASH).toBe(vectors.network.keyHash);
   });
 
-  it.each(['staging', 'local'] as const)('%s pins the test network key for every OPRF circuit', (env) => {
+  it.each(['staging', 'local'] as const)('%s pins each wallet proof type\'s staging key, and the test network key for dojang_playground', (env) => {
     for (const id of OPRF_CIRCUIT_IDS) {
-      expect(getPinnedOprfKeyHash(env, id)).toBe(vectors.network.keyHash);
+      const expected = id === 'dojang_playground' ? vectors.network.keyHash : staging.answers[id]?.keyHash;
+      expect(expected).toMatch(/^0x[0-9a-f]{64}$/);
+      expect(getPinnedOprfKeyHash(env, id)).toBe(expected);
     }
     expect(Object.keys(OPRF_KEY_HASHES[env]!).sort()).toEqual([...OPRF_CIRCUIT_IDS].sort());
+  });
+
+  it('no two wallet proof types share a staging key', () => {
+    const hashes = OPRF_CIRCUIT_IDS.map(id => getPinnedOprfKeyHash('staging', id));
+    expect(new Set(hashes).size).toBe(hashes.length);
   });
 
   it('every OPRF circuit id is a canonical id', () => {

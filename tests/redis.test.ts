@@ -67,6 +67,27 @@ describe('RateLimiter', () => {
     expect(result.retryAfter).toBe(45);
   });
 
+  it.each([
+    ['a window ending within the second (TTL 0)', 0],
+    ['a window that ended between INCR and TTL (TTL -2)', -2],
+  ])('answers Retry-After 1, never 0 or less, for %s', async (_l, ttl) => {
+    (mockRedis.incr as ReturnType<typeof vi.fn>).mockResolvedValue(11);
+    (mockRedis.ttl as ReturnType<typeof vi.fn>).mockResolvedValue(ttl);
+    const result = await limiter.check('user-123');
+    expect(result.allowed).toBe(false);
+    expect(result.retryAfter).toBe(1);
+    expect(mockRedis.expire).not.toHaveBeenCalled();
+  });
+
+  it('sets the window again on a key left without one (TTL -1), instead of refusing forever', async () => {
+    (mockRedis.incr as ReturnType<typeof vi.fn>).mockResolvedValue(11);
+    (mockRedis.ttl as ReturnType<typeof vi.fn>).mockResolvedValue(-1);
+    (mockRedis.expire as ReturnType<typeof vi.fn>).mockResolvedValue(1);
+    const result = await limiter.check('user-123');
+    expect(result.retryAfter).toBe(60);
+    expect(mockRedis.expire).toHaveBeenCalledWith('rl:prove:user-123', 60);
+  });
+
   it('should set TTL on first request (count=1)', async () => {
     (mockRedis.incr as ReturnType<typeof vi.fn>).mockResolvedValue(1);
     (mockRedis.expire as ReturnType<typeof vi.fn>).mockResolvedValue(1);

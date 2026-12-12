@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ApprovalWallet } from '../src/wallet';
-import { freezeAction, walletPayload } from '../src/model';
+import { freezeAction, freezeOprfRequest, OPRF_REQUEST_VALIDITY_SECONDS, walletPayload } from '../src/model';
 const address = `0x${'a'.repeat(40)}`;
 const other = `0x${'b'.repeat(40)}`;
 const frozen = (chainId = 8453) => freezeAction({ domain: { name: 'Test', version: '1', chainId, verifyingContract: address }, types: { Action: [{ name: 'count', type: 'uint256' }] }, primaryType: 'Action', message: { count: '0' } });
@@ -45,7 +45,7 @@ describe('simulated wallet approval safety', () => {
             return request(args);
         });
         await s.wallet.sign();
-        expect(s.submit).toHaveBeenCalledExactlyOnceWith(address, `0x${'1'.repeat(130)}`);
+        expect(s.submit).toHaveBeenCalledExactlyOnceWith(address, `0x${'1'.repeat(130)}`, undefined);
         const calls = s.provider.request.mock.calls.filter(([args]) => args.method === 'eth_signTypedData_v4');
         expect(calls).toHaveLength(1);
         expect(calls[0][0].params).toEqual([address, walletPayload(frozen(91342))]);
@@ -115,7 +115,7 @@ describe('simulated wallet approval safety', () => {
         await s.wallet.connect(s.provider);
         await s.wallet.sign();
         expect(s.submit).toHaveBeenCalledTimes(1);
-        expect(s.submit).toHaveBeenCalledWith(address, `0x${'1'.repeat(130)}`);
+        expect(s.submit).toHaveBeenCalledWith(address, `0x${'1'.repeat(130)}`, undefined);
         const call = s.provider.request.mock.calls.find(([p]) => p.method === 'eth_signTypedData_v4')!;
         expect(JSON.parse(call[0].params![1] as string).message).toEqual({ count: '0' });
         expect(s.provider.request.mock.calls.filter(([p]) => p.method === 'eth_chainId').length).toBeGreaterThanOrEqual(3);
@@ -212,5 +212,83 @@ describe('simulated wallet approval safety', () => {
         await s.wallet.connect(s.provider);
         await Promise.allSettled([s.wallet.sign(), s.wallet.sign()]);
         expect(s.submit).toHaveBeenCalledTimes(1);
+    });
+});
+
+/*
+ * The second prompt: where the service's OPRF network needs it, the same
+ * wallet signs the OprfRequest right after the action, in one approval.
+ */
+describe('the OprfRequest, signed second in the same approval', () => {
+    const NOW = 1_800_000_000;
+    const template = () => freezeOprfRequest({
+        domain: { name: 'TACEO:OPRF', version: '1' },
+        types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }], OprfRequest: [{ name: 'statement', type: 'string' }, { name: 'domainName', type: 'string' }, { name: 'scopeName', type: 'string' }, { name: 'deadline', type: 'uint256' }] },
+        primaryType: 'OprfRequest',
+        message: { statement: 'TACEO:OPRF Request', domainName: '한국어 서비스', scopeName: 'scope 😀' },
+    }, 'scope 😀', '한국어 서비스');
+    const ACTION_SIG = `0x${'1'.repeat(130)}`, OPRF_SIG = `0x${'2'.repeat(130)}`;
+    function setupOprf(answers: { second?: unknown; onSecond?: (l: Map<string, (...a: unknown[]) => void>) => void; accountAfterSecond?: string } = {}) {
+        const listeners = new Map<string, (...args: unknown[]) => void>();
+        let signs = 0;
+        const provider = {
+            request: vi.fn(async ({ method }: { method: string; params?: unknown[] }) => {
+                if (method === 'eth_accounts' || method === 'eth_requestAccounts')
+                    return signs >= 2 && answers.accountAfterSecond ? [answers.accountAfterSecond] : [address];
+                if (method === 'eth_chainId')
+                    return '0x2105';
+                if (method === 'eth_signTypedData_v4') {
+                    signs++;
+                    if (signs === 1)
+                        return ACTION_SIG;
+                    answers.onSecond?.(listeners);
+                    if (answers.second instanceof Error)
+                        throw answers.second;
+                    return answers.second === undefined ? OPRF_SIG : answers.second;
+                }
+                throw new Error('unsupported');
+            }),
+            on: (event: string, listener: (...args: unknown[]) => void) => { listeners.set(event, listener); },
+            removeListener: (event: string) => { listeners.delete(event); },
+        };
+        const submit = vi.fn(async () => { });
+        const wallet = new ApprovalWallet(frozen(), address, () => true, submit, vi.fn(), template(), () => NOW);
+        return { wallet, provider, submit };
+    }
+    it('asks twice -- the action, then the OprfRequest with a deadline 540 s ahead -- and submits both once', async () => {
+        const s = setupOprf();
+        await s.wallet.connect(s.provider);
+        await s.wallet.sign();
+        const calls = s.provider.request.mock.calls.filter(([a]) => a.method === 'eth_signTypedData_v4');
+        expect(calls).toHaveLength(2);
+        expect(calls[0][0].params).toEqual([address, walletPayload(frozen())]);
+        expect(calls[1][0].params![0]).toBe(address);
+        expect(JSON.parse(calls[1][0].params![1] as string)).toEqual({ ...template(), message: { ...template().message, deadline: NOW + OPRF_REQUEST_VALIDITY_SECONDS } });
+        expect(s.submit).toHaveBeenCalledExactlyOnceWith(address, ACTION_SIG, { signature: OPRF_SIG, deadline: NOW + 540 });
+    });
+    it('submits nothing when the person declines the second prompt', async () => {
+        const s = setupOprf({ second: Object.assign(new Error('declined'), { code: 4001 }) });
+        await s.wallet.connect(s.provider);
+        await expect(s.wallet.sign()).rejects.toThrow();
+        expect(s.submit).not.toHaveBeenCalled();
+    });
+    it.each([[`0x${'2'.repeat(128)}`], ['not hex'], [null], [42]])('submits nothing for a second signature %j', async second => {
+        const s = setupOprf({ second });
+        await s.wallet.connect(s.provider);
+        await expect(s.wallet.sign()).rejects.toThrow(/second request/);
+        expect(s.submit).not.toHaveBeenCalled();
+    });
+    it('submits nothing when the account changes during the second prompt', async () => {
+        const s = setupOprf({ onSecond: l => l.get('accountsChanged')?.([other]) });
+        await s.wallet.connect(s.provider);
+        await expect(s.wallet.sign()).rejects.toThrow();
+        expect(s.submit).not.toHaveBeenCalled();
+        expect(s.wallet.address).toBeUndefined();
+    });
+    it('submits nothing when the wallet reports another account after the second prompt', async () => {
+        const s = setupOprf({ accountAfterSecond: other });
+        await s.wallet.connect(s.provider);
+        await expect(s.wallet.sign()).rejects.toThrow();
+        expect(s.submit).not.toHaveBeenCalled();
     });
 });

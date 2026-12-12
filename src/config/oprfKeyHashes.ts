@@ -1,20 +1,15 @@
 /**
  * The OPRF key hash a wallet credential proof must carry, per environment and
- * proof type, and the server's OPRF environment.
- *
- * The table and its lookup are `@zkproofport-app/core`'s (OPRF_KEY_HASHES,
- * getPinnedOprfKeyHash), re-exported here so the server reads them through
- * one module. tests/serverOprfKeyHashes.test.ts holds core's rows to
- * tests/fixtures/oprf-vectors.json (byte-identical to core's copy) and their
- * refusals to what this server relies on.
+ * circuit, and the server's OPRF environment. The table is
+ * `@zkproofport-app/core`'s (re-exported, never copied), the same one the
+ * client SDK and every verifier read; production has no row, so every wallet
+ * credential request is refused there by name.
  *
  * Why a key hash is pinned: the circuit accepts an OPRF answer from ANY key
  * consistent with itself. A proof under another key proves nothing about the
  * nullifier, so the verifier compares the proof's `oprf_key_hash` with the
  * pinned row. This server compares it BEFORE payment, so a proof every
- * verifier would refuse is never charged for. Production has no row in core:
- * every wallet credential request is refused there, by name, never given the
- * test key.
+ * verifier would refuse is never charged for.
  */
 import { OPRF_CIRCUIT_IDS, OPRF_ENVIRONMENTS, isOprfEnvironment, type OprfCircuitId, type OprfEnvironment } from '@zkproofport-app/core';
 
@@ -22,6 +17,10 @@ export {
   OPRF_CIRCUIT_IDS,
   OPRF_ENVIRONMENTS,
   OPRF_KEY_HASHES,
+  OPRF_PROOF_TYPES,
+  TACEO_STAGING_OPRF_KEYS,
+  TACEO_TESTNET_OPRF_KEY_HASH as PUBLIC_TEST_NETWORK_KEY_HASH,
+  getOprfProofType,
   getPinnedOprfKeyHash,
   isOprfEnvironment,
   type OprfCircuitId,

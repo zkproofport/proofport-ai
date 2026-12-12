@@ -34,6 +34,13 @@ import { OPRF_CIRCUIT_IDS, OPRF_KEY_HASHES, getPinnedOprfKeyHash } from '../pack
 import { OPRF_NETWORKS, getOprfNetwork } from '../packages/sdk/src/oprf/networks.js';
 
 const V = createRequire(import.meta.url)('./fixtures/oprf-vectors.json');
+const STAGING = createRequire(import.meta.url)('./fixtures/oprf-staging-answers.json').answers as Record<string, any>;
+const WALLET_PROOF_TYPES = {
+  coinbase_attestation: 'coinbase-kyc',
+  coinbase_country_attestation: 'coinbase-country',
+  giwa_attestation: 'upbit-kyc',
+  human_passport_score: 'human-passport',
+} as const;
 const ROOT = join(import.meta.dirname, '..');
 const SIBLING_CORE = join(ROOT, '..', 'proofport-app-sdk', 'packages', 'core', 'src', 'oprf');
 
@@ -80,13 +87,13 @@ describe('core\'s OPRF client agrees with the shared vectors', () => {
     expect(oprfNullifier(q, e.response)).toBe(e.nullifier);
   });
 
-  it('the recorded test network answer finalizes under the pinned staging key hash', () => {
+  it('the recorded test network answer finalizes under the pinned staging key hash for dojang_playground', () => {
     const n = V.network;
     const address = '0x' + BigInt(n.addressField).toString(16).padStart(40, '0');
     const out = finalizeOprf({
       address, domain: n.domain, scope: n.scope, beta: n.beta, publicKey: n.publicKey,
       blindedResponse: n.blindedResponse, dlogE: n.dlogE, dlogS: n.dlogS,
-      expectedKeyHash: getPinnedOprfKeyHash('staging', 'coinbase_attestation'),
+      expectedKeyHash: getPinnedOprfKeyHash('staging', 'dojang_playground'),
     });
     expect(out.nullifier).toBe(n.nullifier);
     expect(out.oprf_key_hash).toBe(n.keyHash);
@@ -102,7 +109,7 @@ describe('core\'s OPRF client agrees with the shared vectors', () => {
   );
 });
 
-describe('pinned OPRF key hash table (core OPRF_KEY_HASHES, through the SDK module)', () => {
+describe('pinned OPRF key hash table (the SDK\'s own, packages/sdk/src/oprf/keyHashes.ts)', () => {
   const network = V.network;
 
   it('the test network hash is Poseidon2 of the test network key, and equals the recorded answer\'s', () => {
@@ -111,8 +118,34 @@ describe('pinned OPRF key hash table (core OPRF_KEY_HASHES, through the SDK modu
     expect(network.publicKey).toEqual(TESTNET_OPRF_PUBLIC_KEY);
   });
 
-  it.each(['staging', 'local'])('%s pins the test network hash for every OPRF circuit', env => {
-    for (const c of OPRF_CIRCUIT_IDS) expect(getPinnedOprfKeyHash(env, c)).toBe(TESTNET_OPRF_KEY_HASH);
+  it.each(['staging', 'local'])('%s pins the test network hash for dojang_playground only', env => {
+    expect(getPinnedOprfKeyHash(env, 'dojang_playground')).toBe(TESTNET_OPRF_KEY_HASH);
+    for (const c of Object.keys(WALLET_PROOF_TYPES)) expect(getPinnedOprfKeyHash(env, c)).not.toBe(TESTNET_OPRF_KEY_HASH);
+  });
+
+  it.each(Object.keys(WALLET_PROOF_TYPES))(
+    '%s: the staging row is the key hash of the key the staging network answered with, and that real answer finalizes under it',
+    c => {
+      const a = STAGING[c];
+      expect(a.proofType).toBe(WALLET_PROOF_TYPES[c as keyof typeof WALLET_PROOF_TYPES]);
+      expect(oprfKeyHash(a.publicKey)).toBe(a.keyHash);
+      for (const env of ['staging', 'local']) expect(getPinnedOprfKeyHash(env, c)).toBe(a.keyHash);
+      const out = finalizeOprf({
+        address: a.address, domain: reduceOprfName(a.domainName), scope: reduceOprfName(a.scopeName), beta: a.beta,
+        publicKey: a.publicKey, blindedResponse: a.blindedResponse, dlogE: a.dlogE, dlogS: a.dlogS,
+        expectedKeyHash: getPinnedOprfKeyHash('staging', c),
+      });
+      expect(out.nullifier).toBe(a.nullifier);
+    },
+  );
+
+  it('a real staging answer is refused under another proof type\'s pinned key', () => {
+    const a = STAGING.coinbase_attestation;
+    expect(() => finalizeOprf({
+      address: a.address, domain: a.domain, scope: a.scope, beta: a.beta, publicKey: a.publicKey,
+      blindedResponse: a.blindedResponse, dlogE: a.dlogE, dlogS: a.dlogS,
+      expectedKeyHash: getPinnedOprfKeyHash('staging', 'giwa_attestation'),
+    })).toThrow();
   });
 
   it('production has no row and is refused by name for every circuit, never given the test key', () => {
@@ -142,22 +175,54 @@ describe('pinned OPRF key hash table (core OPRF_KEY_HASHES, through the SDK modu
 });
 
 describe('OPRF network table', () => {
-  it('staging and local use the three-node test network, threshold 2, API-key module', () => {
+  it.each(Object.entries(WALLET_PROOF_TYPES))(
+    'staging and local: %s on the three-node staging network, threshold 2, module zkproofport, request proof as %s',
+    (c, proofType) => {
+      for (const env of ['staging', 'local']) {
+        const n = getOprfNetwork(env, c);
+        expect(n.nodes).toEqual([
+          'https://eu.node0.test.starter.oprf.taceo.network',
+          'https://eu.node1.test.starter.oprf.taceo.network',
+          'https://eu.node2.test.starter.oprf.taceo.network',
+        ]);
+        expect(n.threshold).toBe(2);
+        expect(n.module).toBe('zkproofport');
+        expect(n.auth).toEqual({ kind: 'request-proof', version: 'request-auth-v1', proofType });
+      }
+    },
+  );
+
+  it('staging and local: dojang_playground stays on the public test network, API-key module basic', () => {
     for (const env of ['staging', 'local']) {
-      const n = getOprfNetwork(env);
+      const n = getOprfNetwork(env, 'dojang_playground');
       expect(n.nodes).toHaveLength(3);
       expect(n.threshold).toBe(2);
+      expect(n.module).toBe('basic');
       expect(n.auth.kind).toBe('api-key');
-      for (const u of n.nodes) expect(u).toMatch(/^https:\/\/node[012]\./);
+      for (const u of n.nodes) expect(u).toMatch(/^https:\/\/node[012]\.eu\.test\.oprf\.taceo\.network$/);
+    }
+  });
+
+  it('every OPRF circuit has exactly one row per environment that has any', () => {
+    for (const env of ['staging', 'local'] as const) {
+      expect(Object.keys(OPRF_NETWORKS[env]!).sort()).toEqual([...OPRF_CIRCUIT_IDS].sort());
     }
   });
 
   it('production has no network and is refused by name', () => {
     expect(OPRF_NETWORKS.production).toBeNull();
-    expect(() => getOprfNetwork('production')).toThrow(/No OPRF network is registered for the 'production' environment/);
+    expect(() => getOprfNetwork('production', 'coinbase_attestation')).toThrow(/No OPRF network is registered for the 'production' environment/);
   });
 
   it.each([['prod'], [''], [undefined]])('unknown environment %j is refused', env => {
-    expect(() => getOprfNetwork(env)).toThrow(/Unknown OPRF environment/);
+    expect(() => getOprfNetwork(env, 'coinbase_attestation')).toThrow(/Unknown OPRF environment/);
+  });
+
+  it('OIDC has no OPRF network', () => {
+    expect(() => getOprfNetwork('staging', 'oidc_domain_attestation')).toThrow(/oidc_domain_attestation has no OPRF nullifier/);
+  });
+
+  it.each([['coinbase_kyc'], ['COINBASE_ATTESTATION'], [''], [undefined], [7]])('unknown circuit %j is refused by name', c => {
+    expect(() => getOprfNetwork('staging', c)).toThrow(/Unknown circuit/);
   });
 });

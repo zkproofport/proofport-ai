@@ -83,9 +83,10 @@ export const ATTESTATION_SOURCES: Record<
  *
  * The rows are the bb 6.0.0 verifiers recorded at the pinned circuits commit
  * (src/config/circuitsPin.ts, broadcast/<script>/<chain>/run-latest.json),
- * which core 0.4.0-beta.9 pins: Base Sepolia, Ethereum Sepolia and GIWA
- * Sepolia. coinbase_attestation and coinbase_country_attestation are v2
- * (circuits coinbase-attestation-v2 / coinbase-country-attestation-v2).
+ * which core 0.4.0-beta.13 pins: Base Sepolia, Ethereum Sepolia and GIWA
+ * Sepolia. coinbase_attestation, coinbase_country_attestation and
+ * giwa_attestation are v2 (circuits coinbase-attestation-v2 /
+ * coinbase-country-attestation-v2 / giwa-attestation-v2).
  *
  * Ethereum (1) and Base (8453) are `null` for every circuit: their records at
  * the pinned commit still name the bb 4.2 verifiers, which refuse a bb 6.0.0
@@ -127,7 +128,8 @@ export const FALLBACK_VERIFIERS: Record<string, Record<CircuitId, string | null>
     [CIRCUIT_IDS.COINBASE_ATTESTATION]: null,
     [CIRCUIT_IDS.COINBASE_COUNTRY_ATTESTATION]: null,
     [CIRCUIT_IDS.OIDC_DOMAIN_ATTESTATION]: null,
-    [CIRCUIT_IDS.GIWA_ATTESTATION]: '0xA272056866453F0182426A29B9Ca6382d6C6a060',
+    // v2 (giwa-attestation-v2), circuits 9993bc5 broadcast record.
+    [CIRCUIT_IDS.GIWA_ATTESTATION]: '0x55E7b9d9F2E9ac0080B668514eE01F15b686bfCE',
     [CIRCUIT_IDS.HUMAN_PASSPORT_SCORE]: null,
   },
   '84532': {

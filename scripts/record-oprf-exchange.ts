@@ -28,9 +28,12 @@ if (!WS) {
   process.exit(1);
 }
 
+// The one api-key row: dojang_playground stays on the public test network in
+// staging. The wallet circuits' rows authorize by request proof, which needs
+// a wallet signature and the proving service, not a recording.
 const environment = 'staging' as const;
-const circuitId = 'coinbase_attestation';
-const network = getOprfNetwork(environment);
+const circuitId = 'dojang_playground';
+const network = getOprfNetwork(environment, circuitId);
 const address = '0x' + randomBytes(20).toString('hex');
 const domainName = 'zkproofport.app';
 const scopeName = 'sdk transport recording 한국어 🔐';
@@ -77,7 +80,7 @@ const inputs = finalizeOprf({
   expectedKeyHash: getPinnedOprfKeyHash(environment, circuitId),
 });
 writeFileSync(out, JSON.stringify({
-  note: 'One real evaluation on the public OPRF test network (staging row of packages/sdk/src/oprf/networks.ts), recorded by scripts/record-oprf-exchange.ts with the SDK client. Frames are CBOR, hex. Replayed by tests/oprfTransport.test.ts.',
+  note: 'One real evaluation on the public OPRF test network (staging dojang_playground row of packages/sdk/src/oprf/networks.ts), recorded by scripts/record-oprf-exchange.ts with the SDK client. Frames are CBOR, hex. Replayed by tests/oprfTransport.test.ts.',
   recordedAt: new Date().toISOString().slice(0, 10),
   elapsedMs,
   environment, circuitId, address, domainName, scopeName, beta, requestId,

@@ -21,15 +21,23 @@
  *   the wallet's EIP-712 OprfRequest           here, with the caller's signer
  *     signature (request-proof networks)      (signOprfRequest); the key never
  *                                             leaves the wallet
- *   the request-auth proof                    NOT AVAILABLE: the SDK never
- *                                             proves, and no proving service
- *                                             or network accepts it yet
+ *   the request-auth proof                    the proving service
+ *     (request-proof networks)                (POST /api/v1/oprf/request-proof,
+ *                                             requestProof.ts): it receives the
+ *                                             signed request, the address, beta
+ *                                             and the blinded query -- what it
+ *                                             receives for the credential proof
+ *                                             anyway -- and returns the proof;
+ *                                             its public inputs are checked here
+ *                                             before the nodes see it
  */
+import { recoverAddress } from 'ethers';
 import type { ClientConfig } from '../types.js';
 import type { ProofportSigner } from '../signer.js';
 import {
   blindOprfQuery,
   finalizeOprf,
+  oprfDeadlineError,
   oprfNameError,
   oprfQuery,
   oprfRequestDigest,
@@ -40,7 +48,8 @@ import {
 } from '@zkproofport-app/core/oprf';
 import { getPinnedOprfKeyHash, isOprfEnvironment, OPRF_ENVIRONMENTS, type OprfEnvironment } from './keyHashes.js';
 import { getOprfNetwork } from './networks.js';
-import { runOprfExchange, type WebSocketFactory } from './transport.js';
+import { runOprfExchange, type OprfRequestAuth, type WebSocketFactory } from './transport.js';
+import { fetchOprfRequestProof } from './requestProof.js';
 import { toHex32, parseScalar } from './core/field.js';
 import { scalarMul, isInSubgroup } from './core/babyjubjub.js';
 
@@ -77,8 +86,14 @@ export {
   type OprfEnvironment,
   type OprfCircuitId,
 } from './keyHashes.js';
-export { OPRF_NETWORKS, getOprfNetwork, type OprfNetwork, type OprfNetworkAuth } from './networks.js';
-export { OprfEvaluationError, OprfNodeError, type WebSocketFactory, type WebSocketLike } from './transport.js';
+export { OPRF_NETWORKS, REQUEST_AUTH_VERSION, getOprfNetwork, type OprfNetwork, type OprfNetworkAuth } from './networks.js';
+export { OprfEvaluationError, OprfNodeError, oprfAuthMap, type OprfRequestAuth, type WebSocketFactory, type WebSocketLike } from './transport.js';
+export {
+  fetchOprfRequestProof,
+  expectedRequestAuthPublicInputs,
+  REQUEST_AUTH_PROOF_BYTES,
+  REQUEST_AUTH_PUBLIC_INPUTS,
+} from './requestProof.js';
 
 /** The 11 values a wallet credential proof request carries (keys as the server and the circuit name them). */
 export const OPRF_INPUT_KEYS = Object.freeze([
@@ -180,9 +195,44 @@ export async function fetchOprfEnvironment(config: ClientConfig): Promise<OprfEn
  * today), a circuit without an OPRF nullifier.
  */
 export function assertOprfAvailable(environment: unknown, circuitId: unknown): void {
-  getOprfNetwork(environment);
+  getOprfNetwork(environment, circuitId);
   getPinnedOprfKeyHash(environment, circuitId);
 }
+
+/**
+ * How far ahead a request-proof OPRF request's deadline is set: under the
+ * network's 600 s limit, with room for the request proof (seconds) and a
+ * client clock running a little behind.
+ */
+export const OPRF_REQUEST_VALIDITY_SECONDS = 540;
+
+/**
+ * The least time an already-signed OprfRequest must have left to be used:
+ * the request proof takes seconds and the service refuses less than this
+ * (src/oprf/requestAuth.ts REQUEST_AUTH_MIN_REMAINING_SECONDS).
+ */
+export const OPRF_REQUEST_MIN_REMAINING_SECONDS = 30;
+
+/** An OprfRequest the wallet already signed (a human approval), with its deadline. */
+export interface PresignedOprfRequest {
+  signature: string;
+  deadline: number;
+}
+
+/**
+ * Whatever a request-proof network needs besides the blinded query: which
+ * service proves, and the wallet's OprfRequest signature -- asked of `signer`
+ * now, or `presigned` in a human approval session.
+ */
+export type OprfRequestAuthorizer = {
+  /** The proving service (the request proof's endpoint). */
+  config: ClientConfig;
+  /** Seconds since the epoch; defaults to the system clock. */
+  now?: () => number;
+} & (
+  | { /** The wallet whose address the query is for; it signs the OprfRequest. */ signer: ProofportSigner; presigned?: undefined }
+  | { signer?: undefined; presigned: PresignedOprfRequest }
+);
 
 /**
  * Evaluate the OPRF for `address` in (domainName, scopeName) and return the
@@ -199,28 +249,72 @@ export async function evaluateOprf(args: {
   scopeName: string;
   webSocket?: WebSocketFactory;
   timeoutMs?: number;
+  /** Required on a request-proof network (staging, local); refused on an api-key network. */
+  authorize?: OprfRequestAuthorizer;
 }): Promise<OprfCircuitInputs> {
-  const network = getOprfNetwork(args.environment);
+  const network = getOprfNetwork(args.environment, args.circuitId);
   const expectedKeyHash = getPinnedOprfKeyHash(args.environment, args.circuitId);
-  if (network.auth.kind === 'request-proof') {
+  const domainName = assertOprfName(args.domainName, 'domain');
+  const scopeName = assertOprfName(args.scopeName, 'scope');
+  if (network.auth.kind === 'request-proof' && !args.authorize) {
     throw new Error(
-      `The '${args.environment}' OPRF network requires a request-auth proof, which this SDK cannot produce: ` +
-        'the SDK never proves, and the proving service has no request-auth endpoint yet.',
+      `The '${args.environment}' OPRF network for ${args.circuitId} authorizes a request only when wallet ${args.address} ` +
+        'signs it: pass the signer for that wallet.',
     );
   }
-  const domain = reduceOprfName(assertOprfName(args.domainName, 'domain'));
-  const scope = reduceOprfName(assertOprfName(args.scopeName, 'scope'));
+  if (network.auth.kind === 'api-key' && args.authorize) {
+    throw new Error(`The '${args.environment}' OPRF network for ${args.circuitId} takes no signed request.`);
+  }
+  const domain = reduceOprfName(domainName);
+  const scope = reduceOprfName(scopeName);
   const query = oprfQuery({ address: args.address, domain, scope });
   const beta = randomOprfBeta();
   const blinded = blindOprfQuery(query, beta);
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (!c?.randomUUID) throw new Error('No secure random source (crypto.randomUUID) for the OPRF request id.');
+
+  let requestAuth: OprfRequestAuth | undefined;
+  if (network.auth.kind === 'request-proof') {
+    const { config } = args.authorize!;
+    const clockSeconds = () => Math.floor((args.authorize!.now ?? (() => Date.now() / 1000))());
+    const nowSeconds = clockSeconds();
+    let deadline: number;
+    let signature: string;
+    if (args.authorize!.presigned) {
+      ({ deadline, signature } = args.authorize!.presigned);
+      checkPresignedOprfRequest({ address: args.address, domainName, scopeName, deadline, signature, nowSeconds }, recoverAddress);
+    } else {
+      deadline = nowSeconds + OPRF_REQUEST_VALIDITY_SECONDS;
+      ({ signature } = await signOprfRequest(
+        args.authorize!.signer,
+        { address: args.address, domainName, scopeName, deadline, nowSeconds },
+        recoverAddress,
+      ));
+    }
+    const proof = await fetchOprfRequestProof(config, {
+      circuitId: args.circuitId,
+      address: args.address,
+      domainName,
+      scopeName,
+      deadline,
+      signature,
+      beta,
+      blindedQuery: blinded,
+      version: network.auth.version,
+    }, {
+      nowSeconds: clockSeconds,
+      minRemainingSeconds: OPRF_REQUEST_MIN_REMAINING_SECONDS,
+    });
+    requestAuth = { domainName, scopeName, deadline, proof };
+  }
+
   const exchange = await runOprfExchange({
     network,
     blindedQuery: { x: BigInt(blinded.x), y: BigInt(blinded.y) },
     requestId: c.randomUUID().toLowerCase(),
     webSocket: args.webSocket,
     timeoutMs: args.timeoutMs,
+    requestAuth,
   });
   return finalizeOprf({
     address: args.address,
@@ -240,8 +334,6 @@ export async function evaluateOprf(args: {
  * checks (domain ("TACEO:OPRF", "1"), statement "TACEO:OPRF Request",
  * deadline at most 600 s ahead). Names and deadline are checked before the
  * wallet is asked; the signature must recover to `address`.
- *
- * Not used by evaluateOprf yet: no network row authorizes by request proof.
  */
 export async function signOprfRequest(
   signer: ProofportSigner,
@@ -267,6 +359,33 @@ export async function signOprfRequest(
   return { signature, digest };
 }
 
+/**
+ * Check an OprfRequest signed earlier (in a human approval) before it is
+ * used: still at least OPRF_REQUEST_MIN_REMAINING_SECONDS from its deadline,
+ * no more than the network's window ahead, and from `address` over exactly
+ * these names and deadline.
+ * @throws naming the expiry or the wallet that signed
+ */
+export function checkPresignedOprfRequest(
+  args: { address: string; domainName: string; scopeName: string; deadline: number; signature: string; nowSeconds: number },
+  recover: (digest: string, signature: string) => string,
+): void {
+  const late = oprfDeadlineError(args.deadline, args.nowSeconds);
+  if (late !== null || args.deadline - args.nowSeconds < OPRF_REQUEST_MIN_REMAINING_SECONDS) {
+    throw new Error(
+      `The OPRF request the wallet signed in its approval can no longer be used (${late ?? `${args.deadline - args.nowSeconds} s left`}): ` +
+        'ask the person for a new approval.',
+    );
+  }
+  if (typeof args.signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(args.signature)) {
+    throw new Error('The approval\'s OPRF request signature is not 65 bytes of hex.');
+  }
+  const signedBy = recover(oprfRequestDigest(args.domainName, args.scopeName, args.deadline), args.signature);
+  if (signedBy.toLowerCase() !== args.address.toLowerCase()) {
+    throw new Error(`The approval's OPRF request was signed by ${signedBy}, not ${args.address}.`);
+  }
+}
+
 /** One evaluation, with what it was for, as prepareInputs takes it. */
 export interface PreparedOprf {
   environment: OprfEnvironment;
@@ -280,15 +399,52 @@ export interface PreparedOprf {
 /**
  * Learn the service's OPRF environment, refuse what cannot be answered
  * (production today), and evaluate the OPRF for this wallet and names.
+ *
+ * `signer` is the wallet `address` belongs to. A request-proof network (every
+ * wallet circuit in staging and local) needs it: the wallet signs the OPRF
+ * request and the proving service proves it. Without one, or with another
+ * wallet's, such a request is refused naming the wallet; an api-key network
+ * does not ask the wallet for anything. `oprfRequest` is the same signature
+ * made earlier, in a human approval session; it is used instead of `signer`.
  */
 export async function prepareOprf(
   config: ClientConfig,
-  args: { circuitId: string; address: string; oprfDomain: unknown; scope: unknown; webSocket?: WebSocketFactory; timeoutMs?: number },
+  args: {
+    circuitId: string;
+    address: string;
+    oprfDomain: unknown;
+    scope: unknown;
+    signer?: ProofportSigner;
+    oprfRequest?: PresignedOprfRequest;
+    webSocket?: WebSocketFactory;
+    timeoutMs?: number;
+    now?: () => number;
+  },
 ): Promise<PreparedOprf> {
   const oprfDomain = resolveOprfDomain(args.oprfDomain);
   const scope = requireOprfScope(args.scope);
   const environment = await fetchOprfEnvironment(config);
   assertOprfAvailable(environment, args.circuitId);
+  const network = getOprfNetwork(environment, args.circuitId);
+  let authorize: OprfRequestAuthorizer | undefined;
+  if (network.auth.kind === 'request-proof' && args.oprfRequest) {
+    authorize = { config, presigned: args.oprfRequest, now: args.now };
+  } else if (network.auth.kind === 'request-proof') {
+    if (!args.signer) {
+      throw new Error(
+        `A ${args.circuitId} proof in '${environment}' needs wallet ${args.address} to sign its OPRF request, ` +
+          'and no signer for it was given.',
+      );
+    }
+    const signerAddress = await args.signer.getAddress();
+    if (signerAddress.toLowerCase() !== args.address.toLowerCase()) {
+      throw new Error(
+        `A ${args.circuitId} proof in '${environment}' needs wallet ${args.address} to sign its OPRF request, ` +
+          `but the signer given is ${signerAddress}.`,
+      );
+    }
+    authorize = { config, signer: args.signer, now: args.now };
+  }
   const inputs = await evaluateOprf({
     environment,
     circuitId: args.circuitId,
@@ -297,6 +453,7 @@ export async function prepareOprf(
     scopeName: scope,
     webSocket: args.webSocket,
     timeoutMs: args.timeoutMs,
+    authorize,
   });
   return { environment, circuitId: args.circuitId, address: args.address, oprfDomain, scope, inputs };
 }

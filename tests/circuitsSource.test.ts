@@ -5,7 +5,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { CIRCUIT_DIRS } from '../src/config/circuitIds.js';
+import { BAKED_CIRCUIT_DIRS, OPRF_REQUEST_AUTH_ARTIFACT_ID } from '../src/config/circuitIds.js';
+import { readFileSync } from 'node:fs';
+const REQUEST_AUTH_VK = readFileSync(new URL('./fixtures/request-auth-v1.vk', import.meta.url));
 import { CIRCUITS_COMMIT, pinnedCircuitsRawBase } from '../src/config/circuitsPin.js';
 import {
   checkCircuitsPin,
@@ -148,11 +150,11 @@ describe('verifyCircuitsAtBoot', () => {
   async function bake(overrides: Partial<CircuitsStamp> = {}): Promise<void> {
     const circuits = path.join(directory, 'circuits');
     const meta: Record<string, { jsonHash: string; vkHash: string }> = {};
-    for (const [id, entry] of Object.entries(CIRCUIT_DIRS)) {
+    for (const [id, entry] of Object.entries(BAKED_CIRCUIT_DIRS)) {
       const target = path.join(circuits, entry.dir, 'target');
       await fs.mkdir(path.join(target, 'vk'), { recursive: true });
       const json = Buffer.from(JSON.stringify({ noir_version: `${noirJs}+abc`, bytecode: 'AQID', abi: { parameters: [] } }));
-      const vk = Buffer.from('vk');
+      const vk = id === OPRF_REQUEST_AUTH_ARTIFACT_ID ? REQUEST_AUTH_VK : Buffer.from('vk');
       await fs.writeFile(path.join(target, `${entry.packageName}.json`), json);
       await fs.writeFile(path.join(target, 'vk/vk'), vk);
       meta[id] = { jsonHash: sha256(json), vkHash: sha256(vk) };
@@ -205,13 +207,13 @@ describe('verifyCircuitsAtBoot', () => {
   it('refuses to boot when the stamp\'s nargo is not the installed noir_js', async () => {
     await bake({ nargoVersion: '0.0.1-other' });
     // the artifacts say the stamp's nargo too, so only the noir_js check can refuse
-    for (const entry of Object.values(CIRCUIT_DIRS)) {
+    for (const entry of Object.values(BAKED_CIRCUIT_DIRS)) {
       const file = path.join(directory, 'circuits', entry.dir, 'target', `${entry.packageName}.json`);
       const json = Buffer.from(JSON.stringify({ noir_version: '0.0.1-other+abc', bytecode: 'AQID', abi: { parameters: [] } }));
       await fs.writeFile(file, json);
     }
     const meta = JSON.parse(await fs.readFile(path.join(directory, 'circuits/artifacts-meta.json'), 'utf8'));
-    for (const [id, entry] of Object.entries(CIRCUIT_DIRS)) {
+    for (const [id, entry] of Object.entries(BAKED_CIRCUIT_DIRS)) {
       meta[id].jsonHash = sha256(await fs.readFile(path.join(directory, 'circuits', entry.dir, 'target', `${entry.packageName}.json`)));
     }
     await fs.writeFile(path.join(directory, 'circuits/artifacts-meta.json'), JSON.stringify(meta));
@@ -238,7 +240,7 @@ describe('describeCheckout (the build-time half)', () => {
     git('config', 'user.email', 'test@example.invalid');
     git('config', 'user.name', 'test');
     await fs.writeFile(path.join(checkout, 'toolchain.env'), 'NARGO_VERSION=1.0.0\nBB_VERSION=6.0.0\n');
-    for (const entry of Object.values(CIRCUIT_DIRS)) {
+    for (const entry of Object.values(BAKED_CIRCUIT_DIRS)) {
       const target = path.join(checkout, entry.dir, 'target');
       await fs.mkdir(path.join(target, 'vk'), { recursive: true });
       await fs.writeFile(path.join(target, `${entry.packageName}.json`), '{}');
@@ -261,7 +263,7 @@ describe('describeCheckout (the build-time half)', () => {
   });
 
   it('pinned: refuses an artifact changed after the commit', async () => {
-    const entry = Object.values(CIRCUIT_DIRS)[0];
+    const entry = Object.values(BAKED_CIRCUIT_DIRS)[0];
     await fs.writeFile(path.join(checkout, entry.dir, 'target/vk/vk'), 'other key');
     expect(() => describeCheckout(checkout, 'pinned', head)).toThrow(`${entry.dir}/target/vk/vk`);
   });
@@ -272,13 +274,13 @@ describe('describeCheckout (the build-time half)', () => {
   });
 
   it('pinned: refuses a missing artifact', async () => {
-    const entry = Object.values(CIRCUIT_DIRS)[1];
+    const entry = Object.values(BAKED_CIRCUIT_DIRS)[1];
     await fs.rm(path.join(checkout, entry.dir, 'target', `${entry.packageName}.json`));
     expect(() => describeCheckout(checkout, 'pinned', head)).toThrow(`has no ${entry.dir}/target/${entry.packageName}.json`);
   });
 
   it('local: stamps a changed tree as a working tree and says why', async () => {
-    const entry = Object.values(CIRCUIT_DIRS)[0];
+    const entry = Object.values(BAKED_CIRCUIT_DIRS)[0];
     await fs.writeFile(path.join(checkout, entry.dir, 'target/vk/vk'), 'other key');
     const result = describeCheckout(checkout, 'local', head);
     expect(result.stamp).toMatchObject({ commit: head, worktree: true });
@@ -289,8 +291,8 @@ describe('describeCheckout (the build-time half)', () => {
     expect(describeCheckout(checkout, 'local', head).stamp.worktree).toBe(false);
   });
 
-  it('covers toolchain.env and every circuit the server proves', () => {
-    expect(stampedPaths()).toHaveLength(1 + 2 * Object.keys(CIRCUIT_DIRS).length);
+  it('covers toolchain.env, every circuit the server proves and the OPRF request-auth circuit', () => {
+    expect(stampedPaths()).toHaveLength(1 + 2 * Object.keys(BAKED_CIRCUIT_DIRS).length);
   });
 
   it('knows only the two modes', () => {

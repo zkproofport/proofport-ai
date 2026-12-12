@@ -8,7 +8,7 @@ import { Noir } from '@noir-lang/noir_js';
 import type { CircuitParams } from '../input/inputBuilder.js';
 import type { OidcCircuitInputs } from './inputFormatter.js';
 import { formatAttestationInputs, formatHumanPassportInputs, formatOidcInputs, type AttestationCircuitId, type HumanPassportParams } from './inputFormatter.js';
-import { CIRCUIT_IDS, CIRCUIT_DIRS } from '../config/circuitIds.js';
+import { CIRCUIT_IDS, CIRCUIT_DIRS, OPRF_REQUEST_AUTH_ARTIFACT_ID, OPRF_REQUEST_AUTH_DIR } from '../config/circuitIds.js';
 import type { CircuitId } from '../config/circuitIds.js';
 import { createLogger } from '../logger.js';
 
@@ -58,6 +58,39 @@ export class BbProver {
       throw new Error(`Unknown circuit ID: ${circuitId}`);
     }
 
+    let noirInputs: Record<string, unknown>;
+    if (circuitId === CIRCUIT_IDS.OIDC_DOMAIN_ATTESTATION) {
+      // OIDC: inputs is OidcProvePayload { jwt, jwks, scope, provider } — validate + build circuit inputs
+      const { prepareOidcCircuitInputs } = await import('./oidcProver.js');
+      const oidcInputs = prepareOidcCircuitInputs(inputs as any);
+      noirInputs = formatOidcInputs(oidcInputs);
+    } else if (circuitId === CIRCUIT_IDS.HUMAN_PASSPORT_SCORE) {
+      noirInputs = formatHumanPassportInputs(inputs as HumanPassportParams);
+    } else {
+      noirInputs = formatAttestationInputs(
+        circuitId as AttestationCircuitId,
+        inputs as CircuitParams,
+      );
+    }
+    return this.proveArtifact(circuitId, meta, noirInputs);
+  }
+
+  /**
+   * Prove the OPRF request-auth circuit (circuits `oprf-request-auth`) on
+   * inputs already named as its `fn main` parameters
+   * (src/oprf/requestAuth.ts builds and checks them). Same steps as
+   * {@link prove}: ABI check, noir_js witness, `bb prove -t evm` with the
+   * baked key, `bb verify` before returning.
+   */
+  async proveRequestAuth(noirInputs: Record<string, unknown>): Promise<BbProveResult> {
+    return this.proveArtifact(OPRF_REQUEST_AUTH_ARTIFACT_ID, OPRF_REQUEST_AUTH_DIR, noirInputs);
+  }
+
+  private async proveArtifact(
+    circuitId: string,
+    meta: { dir: string; packageName: string },
+    noirInputs: Record<string, unknown>,
+  ): Promise<BbProveResult> {
     // Create temp directory for proof artifacts
     const workDir = path.join(os.tmpdir(), `proofport-${crypto.randomUUID()}`);
     const proofDir = path.join(workDir, 'proof');
@@ -67,22 +100,6 @@ export class BbProver {
       // 1. Load compiled circuit JSON
       const circuitJsonPath = path.join(this.config.circuitsDir, meta.dir, 'target', `${meta.packageName}.json`);
       const circuitJson = JSON.parse(await fs.readFile(circuitJsonPath, 'utf-8'));
-
-      // 2. Build noir_js-compatible inputs
-      let noirInputs: Record<string, unknown>;
-      if (circuitId === CIRCUIT_IDS.OIDC_DOMAIN_ATTESTATION) {
-        // OIDC: inputs is OidcProvePayload { jwt, jwks, scope, provider } — validate + build circuit inputs
-        const { prepareOidcCircuitInputs } = await import('./oidcProver.js');
-        const oidcInputs = prepareOidcCircuitInputs(inputs as any);
-        noirInputs = formatOidcInputs(oidcInputs);
-      } else if (circuitId === CIRCUIT_IDS.HUMAN_PASSPORT_SCORE) {
-        noirInputs = formatHumanPassportInputs(inputs as HumanPassportParams);
-      } else {
-        noirInputs = formatAttestationInputs(
-          circuitId as AttestationCircuitId,
-          inputs as CircuitParams,
-        );
-      }
 
       // 2b. The inputs must name exactly the compiled circuit's parameters.
       // This is what holds the formatter's per-circuit tables

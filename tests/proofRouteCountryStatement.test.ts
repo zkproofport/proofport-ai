@@ -80,7 +80,7 @@ const baseConfig = {
 async function inputs(extra: Record<string, unknown> = {}, txCountry = 'KR') {
   return {
     signal_hash: '0x' + '11'.repeat(32),
-    ...oprfWireInputs(),
+    ...oprfWireInputs({}, 'coinbase_country_attestation'),
     merkle_root: '0x' + '44'.repeat(32), user_address: WALLET, ...(await countryTx(txCountry)),
     signature: '0x' + '66'.repeat(65), user_pubkey_x: '0x' + '77'.repeat(32), user_pubkey_y: '0x' + '88'.repeat(32),
     coinbase_attester_pubkey_x: '0x' + '99'.repeat(32), coinbase_attester_pubkey_y: '0x' + 'aa'.repeat(32),

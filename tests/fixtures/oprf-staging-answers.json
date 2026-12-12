@@ -1,0 +1,109 @@
+{
+  "note": "One real evaluation per wallet proof type on the staging OPRF network (module zkproofport, request-auth-v1 request proof), for a random throwaway address, recorded 2026-12-12 with the reference Rust client. Each answer's DLog proof verifies for its blinded query, and its key hash is the staging row of packages/sdk/src/oprf/keyHashes.ts and src/config/oprfKeyHashes.ts. Read by tests/helpers/oprfInputs.ts and tests/oprfKeyHashTables.test.ts.",
+  "answers": {
+    "coinbase_attestation": {
+      "proofType": "coinbase-kyc",
+      "address": "0x2aae2f267c770b2b9b90dc4cb8a57d7814c2ba0a",
+      "domainName": "stg-community.zkproofport.app",
+      "scopeName": "staging-probe-taceo",
+      "domain": "0x110203ee798765ac4fc2944b6fc36be16979e9c8964411c85325c9de0180c027",
+      "scope": "0x06b74a3ed282d42a601ab29f19ff57e2021e017dbec62c7c0ae44f48fc4c6963",
+      "query": "0x00f6acec65b9072281bed0821808af2539acb56141b1a34712376c3fc0106e94",
+      "beta": "0x023e0e21a595c5d15052a2f49753951178f4e02d1d1c88416b3b2ea20cfef190",
+      "publicKey": {
+        "x": "0x23f93d0a9b6bf6edf0b03cfcdd98771438925e58704ffd081dcf862cfca87e16",
+        "y": "0x2b68df322517d46b0a3a1a48954434cc4f13438ec7b2907f0e99d15265543ac8"
+      },
+      "keyHash": "0x2017e23a0f09fa9fcf236e18814ae9d2456a566a93eb9b711a31a30880984662",
+      "blindedResponse": {
+        "x": "0x14467f68a9586b26b7a637c02bac1f338335c17bc99458165265239f1cca3724",
+        "y": "0x1e14975079f35f06c5bb7894aff5e93910be0a7e3ec136bf5797578725d81890"
+      },
+      "response": {
+        "x": "0x19333f17e64ab0a3a59de9f239c55a6912f108194833f71a9aee67bf15b7f286",
+        "y": "0x2503e2c75a954f1c6153873b893399c184ec4c343eac3845cb2b4d91b04a1131"
+      },
+      "dlogE": "0x1282f29ceef320d7ea59bc8c1a67b15aa45d8f49720746c5f3d2298a8757d1c5",
+      "dlogS": "0x015860276e41952fac2a9f026128e9d8ec1a79f58de7957d89952ef85cb1bd7d",
+      "nullifier": "0x1cb4edc053ea4a40e863e6280f4bf759a3540cb0a40f42eb2c70cef8ea95a355"
+    },
+    "coinbase_country_attestation": {
+      "proofType": "coinbase-country",
+      "address": "0x2aae2f267c770b2b9b90dc4cb8a57d7814c2ba0a",
+      "domainName": "stg-community.zkproofport.app",
+      "scopeName": "staging-probe-taceo",
+      "domain": "0x110203ee798765ac4fc2944b6fc36be16979e9c8964411c85325c9de0180c027",
+      "scope": "0x06b74a3ed282d42a601ab29f19ff57e2021e017dbec62c7c0ae44f48fc4c6963",
+      "query": "0x00f6acec65b9072281bed0821808af2539acb56141b1a34712376c3fc0106e94",
+      "beta": "0x023e0e21a595c5d15052a2f49753951178f4e02d1d1c88416b3b2ea20cfef190",
+      "publicKey": {
+        "x": "0x0b549ae4f63c61189b28aa9ecbeebeb91cc650e1ec5b27368fd6d4143b3dba90",
+        "y": "0x178da57c6ffd3daaad71751aef079052eb262bc86dc20b1832363d0f073a3cd8"
+      },
+      "keyHash": "0x2ef26b3f9aafed09448475952b6e08b04d9e38ef6379fd51b9504ef936818edc",
+      "blindedResponse": {
+        "x": "0x1ceb7aeac6ef2d275e49f7f210fa6127854f62524bce173525360c6a93824057",
+        "y": "0x0de19d2467adddcce9a732d22dd5e00fdba0391f6f3bd9f03775270246c81198"
+      },
+      "response": {
+        "x": "0x027390d258679d489219b786d77a7fc744795c42ec134dce85700ec8820a1bc9",
+        "y": "0x19d8cea2f440685c839d9ead0cc8aa0a50231ee7032662d58e150076a7c8e83d"
+      },
+      "dlogE": "0x0b0bc2db3cac9ecfac117b2e4510a40a5e20aa640e147521707547143acda618",
+      "dlogS": "0x049f091b41b2a084ff69d0e008954ebf78f3cd98f3b6fa9110b19258ec85a3f0",
+      "nullifier": "0x0d530c76d571e3477beef3d2b4dbe9334619a4cf4b85f4c871025a14fdbfd81f"
+    },
+    "giwa_attestation": {
+      "proofType": "upbit-kyc",
+      "address": "0x2aae2f267c770b2b9b90dc4cb8a57d7814c2ba0a",
+      "domainName": "stg-community.zkproofport.app",
+      "scopeName": "staging-probe-taceo",
+      "domain": "0x110203ee798765ac4fc2944b6fc36be16979e9c8964411c85325c9de0180c027",
+      "scope": "0x06b74a3ed282d42a601ab29f19ff57e2021e017dbec62c7c0ae44f48fc4c6963",
+      "query": "0x00f6acec65b9072281bed0821808af2539acb56141b1a34712376c3fc0106e94",
+      "beta": "0x023e0e21a595c5d15052a2f49753951178f4e02d1d1c88416b3b2ea20cfef190",
+      "publicKey": {
+        "x": "0x23f8c644c8e2e1cf62e752d5d79b3c91f9a3f6755bad79d2ff1e73b852313a58",
+        "y": "0x2cbeffd045b7f96715a996df0b329592806f2f7935bc97345acdc55a431d4f93"
+      },
+      "keyHash": "0x1b3db1bf23c48b9d61663f78f3d92e9ff942954143b0c445e6bf2be86ffb1c48",
+      "blindedResponse": {
+        "x": "0x2340baca2a2fee977f310275f11063365f49fd38ac5c8950d67749567b85d976",
+        "y": "0x07173cfee630966800614c3ba472fa61922851713d6b4db78de2ec8b82bcea7e"
+      },
+      "response": {
+        "x": "0x00f86d52cdf81924fe6f14f90ce355d733844738424b94df5f4d36654fdf926b",
+        "y": "0x2f25630c0ddbbb9f35f8228dac85da2be77b89ea433af735931145c408dc87ba"
+      },
+      "dlogE": "0x0886074741e49da3172e89e9bbf6f3c4761344b869c250687c62d8b86c953d7b",
+      "dlogS": "0x003dd4e2bdddfb16b327f31f32fddbf8bfd884d1b5a30fd9881141b3344ea03d",
+      "nullifier": "0x26579dbc77b65f281c7534dfd40511b1abf76e6e5fbf384083cfc38145bc8020"
+    },
+    "human_passport_score": {
+      "proofType": "human-passport",
+      "address": "0x2aae2f267c770b2b9b90dc4cb8a57d7814c2ba0a",
+      "domainName": "stg-community.zkproofport.app",
+      "scopeName": "staging-probe-taceo",
+      "domain": "0x110203ee798765ac4fc2944b6fc36be16979e9c8964411c85325c9de0180c027",
+      "scope": "0x06b74a3ed282d42a601ab29f19ff57e2021e017dbec62c7c0ae44f48fc4c6963",
+      "query": "0x00f6acec65b9072281bed0821808af2539acb56141b1a34712376c3fc0106e94",
+      "beta": "0x023e0e21a595c5d15052a2f49753951178f4e02d1d1c88416b3b2ea20cfef190",
+      "publicKey": {
+        "x": "0x2ea3fd49731cb0d301e3dd19aadc2b44e8835ae3808c6489c4e8c3b933913698",
+        "y": "0x14e3bb87bef28e04c4a0f59bf9cd678197d0978a5f9326ba571284cfd6d262de"
+      },
+      "keyHash": "0x014c1e610816cf3f6ef63e32baa4f2354f904bb44c1b146ec809207d668e5a7c",
+      "blindedResponse": {
+        "x": "0x19d370d4d3ea2ea0787423eb350b4107da1b62077014ff8a55cef146d9bd9135",
+        "y": "0x0bee64ac7e94efec1740dd82acacfb1a2d368cb6ba6ea6bc93fd06ca14a7215e"
+      },
+      "response": {
+        "x": "0x2731b8a2c9bd3142fe7ea628c746137c8c33f964e6126dfd0c65dca24d03039d",
+        "y": "0x04ddd89115e4aa35d111be40534ed8e8f5a42e8f824a3172224e7c28c0739d05"
+      },
+      "dlogE": "0x01ec867d511974887b491a988472ebebb63ccccc13138c017f4c9d392e4b53b5",
+      "dlogS": "0x041b86062a73cf278d4f908e537d1308ee09b2048086f8950091744c5e4804dd",
+      "nullifier": "0x18c3e7cc706d28d50eace8ff7f40393f23f32b66884ce1e721f2dab2c6104292"
+    }
+  }
+}

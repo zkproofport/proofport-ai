@@ -77,7 +77,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 /** Simulate the HTTP result of a separate human wallet approval. */
 async function runApprovedFlow(params: Record<string, unknown>, signer: ReturnType<typeof watchfulSigner>, onStatus?: () => void) {
-  const frozen = structuredClone({ circuit: params.circuit, scope: (params.scope as string | undefined) ?? 'test', action: params.action as typeof ACTION });
+  // The approval carries the OPRF domain runFlow gives (app.example.com): the
+  // approving wallet signs the OPRF request for it in the same session.
+  const frozen = structuredClone({ circuit: params.circuit, scope: (params.scope as string | undefined) ?? 'test', action: params.action as typeof ACTION, oprfDomain: 'app.example.com' });
   const approval = { approvalId: 'human-fixture', requesterToken: 'requester-capability',
     approvalUrl: 'https://ai.example.test/approve/human-fixture#browser-capability', expiresAt: '2099-01-01T00:00:00.000Z' };
   const signature = await humanWallet.signTypedData(frozen.action.domain, frozen.action.types, frozen.action.message);
@@ -313,13 +315,18 @@ describe('what the prover hands to noir_js', () => {
     return formatAttestationInputs(circuitId as never, params(extra));
   }
 
+  /** giwa_attestation v2's statement shape (233 bytes): its formatting tests need one, as Coinbase v2's do. */
+  const GIWA_STATEMENT = {
+    statement: { clientData: new Uint8Array(233).fill(9), signature: new Uint8Array(64).fill(8), attestedAt: 1_800_000_000 },
+  };
+
   const ACTION_PAIR = {
     domainSeparator: '0x' + 'aa'.repeat(32),
     actionHash: '0x' + 'bb'.repeat(32),
   };
 
   it('sends the eleven OPRF inputs under the circuit\'s parameter names, and no byte-array scope or nullifier', async () => {
-    const inputs = await format(CIRCUIT_IDS.GIWA_ATTESTATION);
+    const inputs = await format(CIRCUIT_IDS.GIWA_ATTESTATION, GIWA_STATEMENT);
     for (const [k, v] of Object.entries(STUB_OPRF_INPUTS)) expect(inputs[k]).toBe(v);
     expect(Array.isArray(inputs.scope)).toBe(false);
     expect(Array.isArray(inputs.nullifier)).toBe(false);
@@ -327,7 +334,7 @@ describe('what the prover hands to noir_js', () => {
 
   for (const circuitId of [CIRCUIT_IDS.GIWA_ATTESTATION]) {
     it(`sends ${circuitId} an empty action pair when no action was bound`, async () => {
-      const inputs = await format(circuitId);
+      const inputs = await format(circuitId, GIWA_STATEMENT);
       expect(inputs.domain_separator).toEqual(ZERO_32);
       expect(inputs.action_hash).toEqual(ZERO_32);
       // The challenge is what was signed, so it must arrive filled.
@@ -335,14 +342,14 @@ describe('what the prover hands to noir_js', () => {
     });
 
     it(`empties ${circuitId}'s signal hash when an action was bound`, async () => {
-      const inputs = await format(circuitId, ACTION_PAIR);
+      const inputs = await format(circuitId, { ...ACTION_PAIR, ...GIWA_STATEMENT });
       expect(inputs.signal_hash).toEqual(ZERO_32);
       expect(inputs.domain_separator).toEqual(Array(32).fill('0xaa'));
       expect(inputs.action_hash).toEqual(Array(32).fill('0xbb'));
     });
 
     it(`refuses ${circuitId} half an action`, async () => {
-      await expect(format(circuitId, { domainSeparator: ACTION_PAIR.domainSeparator }))
+      await expect(format(circuitId, { domainSeparator: ACTION_PAIR.domainSeparator, ...GIWA_STATEMENT }))
         .rejects.toThrow(/both domain_separator and action_hash/);
     });
   }
@@ -383,8 +390,17 @@ describe('what the prover hands to noir_js', () => {
       await expect(format(CIRCUIT_IDS.COINBASE_ATTESTATION)).rejects.toThrow(/server-signed revocation statement/);
     });
 
-    it('refuses a statement on a circuit that takes none', async () => {
-      await expect(format(CIRCUIT_IDS.GIWA_ATTESTATION, STATEMENT)).rejects.toThrow(/takes no revocation statement/);
+    it('refuses KYC\'s 225-byte statement for giwa_attestation v2 (233 bytes), and a missing one', async () => {
+      await expect(format(CIRCUIT_IDS.GIWA_ATTESTATION, STATEMENT)).rejects.toThrow(/client_data is 225 bytes, expected 233/);
+      await expect(format(CIRCUIT_IDS.GIWA_ATTESTATION)).rejects.toThrow(/server-signed revocation statement/);
+    });
+
+    it('sends giwa_attestation v2 its 233-byte statement as the server kind with attested_at', async () => {
+      const inputs = await format(CIRCUIT_IDS.GIWA_ATTESTATION, GIWA_STATEMENT);
+      expect(inputs.client_data).toEqual(Array(233).fill('0x09'));
+      expect(inputs.signer_kind).toBe('2');
+      expect(inputs.statement_sig).toEqual(Array(64).fill('0x08'));
+      expect(inputs.attested_at).toBe('1800000000');
     });
 
     it('refuses a malformed statement', async () => {

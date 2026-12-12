@@ -8,7 +8,10 @@
  * them is caught by the proof, not hidden by a stale number.
  */
 import { expect } from 'vitest';
-import { oprfLayoutOf, getPinnedOprfKeyHash, OPRF_FIELD_MODULUS, type OprfEnvironment } from '@zkproofport-app/core';
+import { oprfLayoutOf, OPRF_FIELD_MODULUS, type OprfEnvironment } from '@zkproofport-app/core';
+// The key pinned by THIS service (one key per proof type on staging), not
+// core's table, which does not carry the staging per-proof-type keys.
+import { getPinnedOprfKeyHash } from '../../src/config/oprfKeyHashes.js';
 import { reduceOprfName } from '@zkproofport-app/core/oprf';
 
 /** The service every E2E proof is made for (the caller's OPRF domain; the SDK never fills it in Node). */

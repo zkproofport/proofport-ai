@@ -1,7 +1,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import { CIRCUIT_DIRS } from '../config/circuitIds.js';
+import { BAKED_CIRCUIT_DIRS, OPRF_REQUEST_AUTH_ARTIFACT_ID } from '../config/circuitIds.js';
+import { REQUEST_AUTH_VK_SHA256 } from '../oprf/requestAuth.js';
 
 /**
  * The circuit artifacts baked into the image, checked before serving.
@@ -63,7 +64,7 @@ export async function ensureArtifacts(circuitsDir: string, nargoVersion: string)
   checkAutoUpdateSetting();
   if (!nargoVersion) throw new Error('ensureArtifacts needs the nargo version the artifacts were built with');
   const meta = await loadMeta(circuitsDir);
-  for (const [circuitId, artifact] of Object.entries(CIRCUIT_DIRS)) {
+  for (const [circuitId, artifact] of Object.entries(BAKED_CIRCUIT_DIRS)) {
     const directory = path.join(circuitsDir, artifact.dir, 'target');
     const json = await fs.readFile(path.join(directory, `${artifact.packageName}.json`));
     const vk = await fs.readFile(path.join(directory, 'vk/vk'));
@@ -73,6 +74,13 @@ export async function ensureArtifacts(circuitsDir: string, nargoVersion: string)
     }
     if (sha256(json) !== expected.jsonHash || sha256(vk) !== expected.vkHash) {
       throw new Error(`Pinned artifact hash mismatch for ${circuitId}`);
+    }
+    // The OPRF nodes' request verifier accepts request-auth-v1 proofs under
+    // exactly one verification key; a proof under any other is refused there.
+    if (circuitId === OPRF_REQUEST_AUTH_ARTIFACT_ID && expected.vkHash !== REQUEST_AUTH_VK_SHA256) {
+      throw new Error(
+        `${circuitId}'s verification key (sha256 ${expected.vkHash}) is not the one the OPRF request verifier accepts (${REQUEST_AUTH_VK_SHA256})`,
+      );
     }
     const compiled = JSON.parse(json.toString('utf8'));
     if (!compiled || typeof compiled.bytecode !== 'string' || !compiled.bytecode.length ||

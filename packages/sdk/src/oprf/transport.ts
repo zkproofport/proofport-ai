@@ -252,6 +252,56 @@ function socketUrl(node: string, module: string, requestId: string): string {
   return `${ws}/api/${encodeURIComponent(module)}/oprf?version=${OPRF_CLIENT_VERSION}&request_id=${requestId}`;
 }
 
+/** What a request-proof network's `auth` carries besides its proof type and version. */
+export interface OprfRequestAuth {
+  /** Exactly as the wallet signed them. */
+  domainName: string;
+  scopeName: string;
+  /** Unix seconds, as signed. */
+  deadline: number;
+  /** `0x` + hex of the request-auth proof (9,152 bytes for request-auth-v1). */
+  proof: string;
+}
+
+const REQUEST_AUTH_PROOF_HEX = /^0x(?:[0-9a-f]{2})+$/;
+
+/**
+ * The request's `auth` map for `network`: `{ api_key }` for an api-key
+ * network; for a request-proof network exactly the six keys its node and
+ * request verifier read (proofType, version, domainName, scopeName, deadline,
+ * proof). Any other auth kind, or a request-proof network without the signed
+ * request, is an error naming it.
+ */
+export function oprfAuthMap(network: OprfNetwork, requestAuth?: OprfRequestAuth): { [key: string]: CborValue } {
+  const auth = network.auth;
+  switch (auth.kind) {
+    case 'api-key':
+      if (requestAuth !== undefined) throw new Error('An api-key OPRF network takes no request proof.');
+      return { api_key: auth.apiKey };
+    case 'request-proof': {
+      if (requestAuth === undefined) {
+        throw new Error(`The OPRF network for proof type '${auth.proofType}' needs the signed request and its request-auth proof.`);
+      }
+      if (!Number.isSafeInteger(requestAuth.deadline) || requestAuth.deadline < 0) {
+        throw new Error(`The OPRF request deadline must be a non-negative integer of unix seconds, got ${String(requestAuth.deadline)}.`);
+      }
+      if (typeof requestAuth.proof !== 'string' || !REQUEST_AUTH_PROOF_HEX.test(requestAuth.proof)) {
+        throw new Error('The request-auth proof must be 0x followed by lowercase hex bytes.');
+      }
+      return {
+        proofType: auth.proofType,
+        version: auth.version,
+        domainName: requestAuth.domainName,
+        scopeName: requestAuth.scopeName,
+        deadline: requestAuth.deadline,
+        proof: requestAuth.proof,
+      };
+    }
+    default:
+      throw new Error(`OPRF auth kind '${(auth as { kind?: unknown }).kind}' is not supported by this client.`);
+  }
+}
+
 /**
  * Run both rounds against `network` for one blinded query. Returns the
  * combined (unverified) proof; the caller verifies it with the query and key.
@@ -266,6 +316,11 @@ export async function runOprfExchange(args: {
   webSocket?: WebSocketFactory;
   /** Per round, per node. */
   timeoutMs?: number;
+  /**
+   * For a `request-proof` network: the request the wallet signed and the
+   * request-auth proof for this blinded query. Refused on an `api-key` network.
+   */
+  requestAuth?: OprfRequestAuth;
 }): Promise<OprfExchangeResult> {
   const { network } = args;
   const timeoutMs = args.timeoutMs ?? 15_000;
@@ -273,15 +328,13 @@ export async function runOprfExchange(args: {
     throw new Error(`OPRF threshold ${network.threshold} does not fit ${network.nodes.length} nodes.`);
   }
   if (new Set(network.nodes).size !== network.nodes.length) throw new Error('OPRF nodes must be unique.');
-  if (network.auth.kind !== 'api-key') {
-    throw new Error(`OPRF auth kind '${network.auth.kind}' is not supported by this client.`);
-  }
+  const auth = oprfAuthMap(network, args.requestAuth);
   const factory = args.webSocket ?? defaultWebSocketFactory();
   const requestIdBytes = uuidBytes(args.requestId);
   const request: CborValue = {
     request_id: requestIdBytes,
     blinded_query: compressPoint(args.blindedQuery),
-    auth: { api_key: network.auth.apiKey },
+    auth,
   };
 
   const sessions = network.nodes.map(node => new Session(node, socketUrl(node, network.module, args.requestId), factory));

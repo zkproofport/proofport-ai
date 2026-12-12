@@ -49,7 +49,9 @@ export const CIRCUIT_INPUT_FACTS: Record<AttestationCircuitId, { actionInputs: b
   // v2 (circuits coinbase-country-attestation-v2): KYC v2's action pair and
   // statement, with the 2-byte country after the scope.
   [CIRCUIT_IDS.COINBASE_COUNTRY_ATTESTATION]: { actionInputs: true, statement: { clientDataLength: 227 } },
-  [CIRCUIT_IDS.GIWA_ATTESTATION]: { actionInputs: true, statement: false },
+  // v2 (circuits giwa-attestation-v2): the status statement is Coinbase v2's
+  // 225-byte layout plus the record's 8-byte expirationTime (233 bytes).
+  [CIRCUIT_IDS.GIWA_ATTESTATION]: { actionInputs: true, statement: { clientDataLength: 233 } },
 };
 
 /**

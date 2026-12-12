@@ -200,6 +200,18 @@ function buildFormulas(circuitId: CircuitId) {
         refusals: 'NO_COINBASE_ATTESTATION / COINBASE_ATTESTATION_REVOKED / COINBASE_ATTESTATION_EXPIRED / COINBASE_COUNTRY_MISMATCH / COINBASE_COUNTRY_UNREADABLE (403), OPRF_KEY_HASH_MISMATCH / INVALID_REQUEST (400), OPRF_NOT_CONFIGURED / OPRF_UNAVAILABLE (503) -- all before payment.',
       },
     }),
+    ...(circuitId === CIRCUIT_IDS.GIWA_ATTESTATION && {
+      revocation_statement: {
+        description:
+          'giwa_attestation v2: before any payment is taken the server reads the wallet\'s GIWA KYC attestation ' +
+          'on EAS (GIWA Sepolia), found from the attester\'s attestAccount transaction, and refuses unless it is the GIWA attester\'s, ' +
+          'for this wallet, unrevoked and unexpired; it then signs a 233-byte statement (wallet, time, attestation uid, ' +
+          'this request\'s signed digest, the OPRF scope field as 32 bytes big-endian, the record\'s expirationTime) with its statement key, ' +
+          'which the circuit pins. Clients send nothing extra. The proof carries the statement time as public input ' +
+          '`attested_at` (the last of 133 public inputs); verifiers should require it to be recent (e.g. 15 minutes).',
+        refusals: 'NO_GIWA_ATTESTATION / GIWA_ATTESTATION_REVOKED / GIWA_ATTESTATION_EXPIRED (403), OPRF_KEY_HASH_MISMATCH / INVALID_REQUEST (400), OPRF_NOT_CONFIGURED / OPRF_UNAVAILABLE (503) -- all before payment.',
+      },
+    }),
     merkle_leaf: {
       description:
         'Each leaf in the authorized-signers Merkle tree is the keccak256 hash of the checksum-encoded address bytes.',
@@ -463,8 +475,8 @@ const result = await generateProof(
       payment: { required: config.paymentMode !== 'disabled', recipient: config.paymentPayTo, price: config.paymentProofPrice, source: 'Use the live 402 accepts list.' },
       x402: paymentGuide(config, networks),
       verification: { verifier_address: verifier, chain_id: target.chainId, chain_name: target.name, rpc_url: target.rpc,
-        function_signature: 'verify(bytes proof, bytes32[] publicInputs) external view returns (bool)', public_input_count: 132,
-        input_format: '132 bytes32 words: signal_hash 0-31, domain_separator 32-63, action_hash 64-95, signer_list_merkle_root 96-127 (one byte per word), oprf_key_hash 128, domain 129, scope 130, nullifier 131 (one Field per word). Keep proof and publicInputs separate.',
+        function_signature: 'verify(bytes proof, bytes32[] publicInputs) external view returns (bool)', public_input_count: 133,
+        input_format: '133 bytes32 words: signal_hash 0-31, domain_separator 32-63, action_hash 64-95, signer_list_merkle_root 96-127 (one byte per word), oprf_key_hash 128, domain 129, scope 130, nullifier 131 (one Field per word), attested_at 132 (unix seconds). Keep proof and publicInputs separate.',
       },
     },
     action: {
@@ -483,8 +495,8 @@ const result = await generateProof(
     },
     input_schema: {
       preparation: 'Use generate_proof locally. On the REST wire omit both domain_separator and action_hash for identity-only mode; for action mode provide both 32-byte hashes.',
-      public_fields: ['signal_hash', 'domain_separator', 'action_hash', 'signer_list_merkle_root', 'oprf_key_hash', 'domain', 'scope', 'nullifier'],
-      private_inputs: 'Wallet public key and signature, signed attestation transaction and attester membership proof. Never expose these through an LLM.',
+      public_fields: ['signal_hash', 'domain_separator', 'action_hash', 'signer_list_merkle_root', 'oprf_key_hash', 'domain', 'scope', 'nullifier', 'attested_at'],
+      private_inputs: 'Wallet public key and signature, and the server-signed attestation statement with its signer membership proof. Never expose these through an LLM.',
     },
     endpoints: buildEndpoints(config, circuitId),
   };

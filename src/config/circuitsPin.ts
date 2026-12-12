@@ -22,7 +22,15 @@
  * moves by design, while a commit can be checked offline at boot against the
  * image's stamp. A release tag is recorded in the comment below for people.
  *
- * Current value: circuits `main` at 3c1e4c6, prerelease tag `v3.0.0-rc.1`
+ * Current value: circuits `main` at 9993bc5 -- 3c1e4c6 (below) plus the GIWA
+ * KYC and Dojang Playground v2 packages and their GIWA Sepolia verifier
+ * records (951f273, rebuilt with the pinned toolchain in 9993bc5); every
+ * other baked artifact is byte-identical to 3c1e4c6's. It is the commit core
+ * 0.4.0-beta.13's PINNED_VERIFIERS were generated from
+ * (PINNED_VERIFIERS_SOURCE_COMMIT) and proofport-app's GIWA_V2_CIRCUITS_REF.
+ * No release tag names it.
+ *
+ * 3c1e4c6, prerelease tag `v3.0.0-rc.1`
  * -- the Noir 1.0.0 / bb 6.0.0 rebuild with the OPRF nullifier circuits
  * (33be413), the zkTLS size tiers (0c8bd51), the request-auth circuit's
  * artifacts (9c877ee) and the bb 6.0.0 verifier records on Base Sepolia,
@@ -32,7 +40,7 @@
  * The monorepo's `circuits` gitlink names the same commit.
  * Toolchain: that commit's `toolchain.env` (nargo 1.0.0 / bb 6.0.0); the
  * image's bb is read from the stamp, and boot refuses a mismatch. Its mainnet
- * broadcast records still hold the bb 4.2 verifiers. Previous pins: 2181748
+ * broadcast records still hold the bb 4.2 verifiers. Previous pins: 3c1e4c6, 2181748
  * and ddf11f0 (`toolchain-upgrade`, same circuits), 9651df8 (circuits `main`,
  * nargo 1.0.0-beta.19 / bb 4.2.0-aztecnr-rc.2).
  *
@@ -40,9 +48,9 @@
  * the commit the new circuits release tag points at
  * (`git -C circuits rev-list -n1 <tag>`), name the tag here, and move the
  * monorepo's `circuits` gitlink to the same commit in the same parent commit.
- * Release tag: `v3.0.0-rc.1` (a prerelease, not marked Latest).
+ * Release tag: none for 9993bc5 (3c1e4c6 was `v3.0.0-rc.1`, a prerelease).
  */
-export const CIRCUITS_COMMIT = '3c1e4c68564a096573997964d838dccbc5834252';
+export const CIRCUITS_COMMIT = '9993bc5d263b78817b637830ab093af9e0258c31';
 
 export const CIRCUITS_REPOSITORY = 'zkproofport/circuits';
 

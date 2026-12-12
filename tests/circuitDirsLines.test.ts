@@ -11,8 +11,9 @@ import { CIRCUIT_DIRS, PROVABLE_CIRCUIT_IDS, circuitDirsLines } from '../src/con
 describe('circuitDirsLines', () => {
   const lines = circuitDirsLines().split('\n');
 
-  it('lists every provable circuit as `<dir> <artifact> <id>`', () => {
-    expect(lines.map(l => l.split(' ')[2]).sort()).toEqual([...PROVABLE_CIRCUIT_IDS].sort());
+  it('lists every provable circuit and the OPRF request-auth circuit as `<dir> <artifact> <id>`', () => {
+    expect(lines.map(l => l.split(' ')[2]).sort()).toEqual([...PROVABLE_CIRCUIT_IDS, 'oprf_request_auth'].sort());
+    expect(lines).toContain('oprf-request-auth oprf_request_auth oprf_request_auth');
     for (const line of lines) expect(line).toMatch(/^[a-z0-9-]+ [a-z0-9_]+ [a-z0-9_]+$/);
   });
 

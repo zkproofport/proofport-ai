@@ -19,6 +19,13 @@ export interface FieldNode {
     children?: FieldNode[];
 }
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'consumed' | 'expired';
+/** The OPRF request the wallet signs after the action, as the service sends it (the page adds the deadline). */
+export interface OprfRequestTemplate {
+    domain: { name: string; version: string };
+    types: { EIP712Domain: Array<{ name: string; type: string }>; OprfRequest: Array<{ name: string; type: string }> };
+    primaryType: 'OprfRequest';
+    message: { statement: string; domainName: string; scopeName: string };
+}
 export interface ApprovalSession {
     approvalId: string;
     status: ApprovalStatus;
@@ -28,6 +35,32 @@ export interface ApprovalSession {
     action: TypedAction;
     expectedSigner?: string;
     address?: string;
+    oprfDomain?: string;
+    oprfRequest?: OprfRequestTemplate;
+}
+/** How far ahead the OPRF request's deadline is set: under the nodes' 600 s window, with room to prove. */
+export const OPRF_REQUEST_VALIDITY_SECONDS = 540;
+const fieldList = (value: unknown, names: string[], types: string[]): boolean => Array.isArray(value) && value.length === names.length
+    && value.every((f, i) => record(f) && Object.keys(f).length === 2 && f.name === names[i] && f.type === types[i]);
+/**
+ * Accept the OPRF request template only in the exact shape the nodes check,
+ * naming this session's scope and domain; anything else disables signing.
+ */
+export function freezeOprfRequest(input: unknown, scope: string, oprfDomain: unknown): OprfRequestTemplate {
+    requireThat(record(input) && record(input.domain) && record(input.types) && record(input.message), 'The OPRF request is incomplete.');
+    requireThat(Object.keys(input).sort().join(',') === 'domain,message,primaryType,types' && input.primaryType === 'OprfRequest', 'The OPRF request is invalid.');
+    const { domain, types, message } = input;
+    requireThat(Object.keys(domain).sort().join(',') === 'name,version' && typeof domain.name === 'string' && typeof domain.version === 'string', 'The OPRF request domain is invalid.');
+    requireThat(Object.keys(types).sort().join(',') === 'EIP712Domain,OprfRequest'
+        && fieldList(types.EIP712Domain, ['name', 'version'], ['string', 'string'])
+        && fieldList(types.OprfRequest, ['statement', 'domainName', 'scopeName', 'deadline'], ['string', 'string', 'string', 'uint256']), 'The OPRF request types are invalid.');
+    requireThat(Object.keys(message).sort().join(',') === 'domainName,scopeName,statement' && typeof message.statement === 'string'
+        && message.scopeName === scope && typeof oprfDomain === 'string' && message.domainName === oprfDomain, 'The OPRF request does not match this request.');
+    return JSON.parse(JSON.stringify(input)) as OprfRequestTemplate;
+}
+/** The OPRF request JSON for eth_signTypedData_v4, with its deadline. */
+export function oprfRequestPayload(template: OprfRequestTemplate, deadline: number): string {
+    return JSON.stringify({ ...template, message: { ...template.message, deadline } });
 }
 const domainFields = [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }];
 const own = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);

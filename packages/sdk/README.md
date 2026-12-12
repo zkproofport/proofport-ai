@@ -100,7 +100,7 @@ Use **SDK 0.2.14 or later** and **MCP 0.2.15 or later** for both GIWA signature 
 
 **For the circuits that can bind an action** (`coinbase_kyc`, `coinbase_country`, `giwa_attestation`): the attestation above. What differs is what the wallet signs, and the action is **optional** — see below.
 
-**The nullifier is one per wallet per service and scope, and nobody can compute it from an address.** Every wallet circuit (`coinbase_kyc`, `coinbase_country`, `giwa_attestation`, `human_passport`) takes `oprfDomain`: the name of the service the proof is for, usually its host. The SDK asks an OPRF network for the wallet's value in (`oprfDomain`, `scope`) before the wallet signs anything, checks the network's proof and its pinned key, and sends the result with the other inputs. The same wallet gets the same nullifier for one service and scope, whether or not it binds an action; another service or scope gives another, unlinkable nullifier. `oprfDomain` and `scope` are each 1 to 256 UTF-8 bytes without control or format characters, used exactly as given. `scope` is always required; nothing is filled in. `oprfDomain` is required too, except in a browser on an http(s) page, where an omitted one is that page's hostname, lowercased (never an IP address); on a server or in Node an omitted one is an error.
+**The nullifier is one per wallet per service and scope, and nobody can compute it from an address.** Every wallet circuit (`coinbase_kyc`, `coinbase_country`, `giwa_attestation`, `human_passport`) takes `oprfDomain`: the name of the service the proof is for, usually its host. The SDK asks an OPRF network for the wallet's value in (`oprfDomain`, `scope`) before the credential is signed or anything is paid, checks the network's proof and its pinned key, and sends the result with the other inputs. Where the network asks for it, the wallet first signs a readable OPRF request (the service name, the scope and a deadline a few minutes ahead) and the proving service proves that the request belongs to that wallet; that signature comes from the credential signer you pass (`signers.attestation`). The same wallet gets the same nullifier for one service and scope, whether or not it binds an action; another service or scope gives another, unlinkable nullifier. `oprfDomain` and `scope` are each 1 to 256 UTF-8 bytes without control or format characters, used exactly as given. `scope` is always required; nothing is filled in. `oprfDomain` is required too, except in a browser on an http(s) page, where an omitted one is that page's hostname, lowercased (never an IP address); on a server or in Node an omitted one is an error.
 
 **Requires Node.js 22 or later** (`engines.node` `>=22.0.0`): the OPRF step uses the platform's global WebSocket. On an older runtime it fails with an error naming this requirement; there is no fallback transport.
 
@@ -156,6 +156,12 @@ Pass an `action` and a human wallet signs an [EIP-712](https://eips.ethereum.org
 typed structure through the AI service's approval page. You define the structure;
 the SDK does not invent action fields. No proof challenge or payment starts while
 approval is pending. The agent's payment wallet remains separately configured.
+
+The same wallet signs a second, fixed request on that page, right after the
+action: the request for the proof's one-per-person identifier for your
+`oprfDomain` and `scope`. The SDK sends `oprfDomain` with the approval request
+for this; it expires about nine minutes after signing, so resume soon after the
+person approves.
 
 ```typescript
 import {
@@ -263,7 +269,7 @@ require(publicInputs.domainSeparator == domainSeparator, "wrong contract");
 require(publicInputs.actionHash == actionHash, "wrong action");
 ```
 
-Public inputs arrive in this order — read off the compiled ABI, 132 fields:
+Public inputs arrive in this order — read off the compiled ABI, 133 fields:
 
 | Field | Index |
 |---|---|
@@ -275,6 +281,7 @@ Public inputs arrive in this order — read off the compiled ABI, 132 fields:
 | `domain` | 129 (keccak256(oprfDomain) mod p) |
 | `scope` | 130 (keccak256(scope) mod p) |
 | `nullifier` | 131 |
+| `attested_at` | 132 (unix seconds the service confirmed the attestation; require it to be recent) |
 
 `signal_hash` is zero when an action is bound. Without one it is
 `keccak256(abi.encodePacked(scope, circuitId, requestId))`: no wallet address,

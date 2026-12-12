@@ -159,15 +159,19 @@ export async function generateProof(
     // action it is all zeros and the wallet signs the typed structure, which
     // it renders as named fields and the verifying contract can recompute.
     let t = Date.now();
+    // The approving wallet also signs the OPRF request for (oprfDomain,
+    // scope) in the same session, where the service's network needs one.
     const approved = action
-      ? await resolveActionApproval(config, { circuit, scope, action }, params.actionApproval)
+      ? await resolveActionApproval(config, { circuit, scope, action, oprfDomain }, params.actionApproval)
       : undefined;
     const attestationAddress = approved ? approved.address : await credentialSigner!.getAddress();
     // Step 0: the OPRF nullifier for this wallet in (oprfDomain, scope). Before
     // the wallet signs, so a service or network that cannot answer (production
     // has no OPRF network yet) costs no signature and no payment.
     const tOprf = Date.now();
-    const oprf = await prepareOprf(config, { circuitId, address: attestationAddress, oprfDomain, scope });
+    const oprf = await prepareOprf(config, approved
+      ? { circuitId, address: attestationAddress, oprfDomain, scope, oprfRequest: approved.oprfRequest }
+      : { circuitId, address: attestationAddress, oprfDomain, scope, signer: credentialSigner });
     recordStep(0, 'OPRF Nullifier', { environment: oprf.environment, nullifier: oprf.inputs.nullifier }, tOprf);
     oprfEnvironment = oprf.environment;
     const signalHash = requestSignalHash(circuitId, scope, requestId, Boolean(action));

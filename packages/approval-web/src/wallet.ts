@@ -1,4 +1,5 @@
-import { validAddress, walletPayload, type TypedAction } from './model';
+import { OPRF_REQUEST_VALIDITY_SECONDS, oprfRequestPayload, validAddress, walletPayload, type OprfRequestTemplate, type TypedAction } from './model';
+export interface SignedOprfRequest { signature: string; deadline: number }
 export interface EvmProvider {
     request(args: {
         method: string;
@@ -38,7 +39,7 @@ export class ApprovalWallet {
     private submitted = false;
     private payload: string;
     private listeners = new Map<string, (...args: unknown[]) => void>();
-    constructor(private action: TypedAction, private expected: string | undefined, private canSign: () => boolean, private submit: (address: string, signature: string) => Promise<void>, private changed: (message?: string) => void) { this.payload = walletPayload(action); }
+    constructor(private action: TypedAction, private expected: string | undefined, private canSign: () => boolean, private submit: (address: string, signature: string, oprf?: SignedOprfRequest) => Promise<void>, private changed: (message?: string) => void, private oprfRequest?: OprfRequestTemplate, private nowSeconds: () => number = () => Math.floor(Date.now() / 1000)) { this.payload = walletPayload(action); }
     invalidate(message?: string): void { this.epoch++; this.invalidationReason = message; this.address = undefined; this.changed(message); }
     dispose(): void {
         for (const [event, listener] of this.listeners)
@@ -133,9 +134,26 @@ export class ApprovalWallet {
             }
             if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature))
                 throw new ApprovalError('The wallet did not return a supported EOA signature.');
+            // Second prompt in the same session: the OPRF request for this
+            // service and scope, which the OPRF network needs before it answers.
+            let oprf: SignedOprfRequest | undefined;
+            if (this.oprfRequest) {
+                const deadline = this.nowSeconds() + OPRF_REQUEST_VALIDITY_SECONDS;
+                const oprfSignature = await provider.request({ method: 'eth_signTypedData_v4', params: [pinned, oprfRequestPayload(this.oprfRequest, deadline)] });
+                stable();
+                const again = await this.check(provider);
+                stable();
+                if (again.toLowerCase() !== pinned.toLowerCase()) {
+                    this.invalidate();
+                    throw new ApprovalError('Your wallet account changed. Reconnect before signing.');
+                }
+                if (typeof oprfSignature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(oprfSignature))
+                    throw new ApprovalError('The wallet did not return a supported EOA signature for the second request.');
+                oprf = { signature: oprfSignature, deadline };
+            }
             this.submitted = true;
             // A failed POST can have reached the server. Reload its state; never retry automatically.
-            await this.submit(pinned, signature);
+            await this.submit(pinned, signature, oprf);
         }
         finally {
             this.busy = false;

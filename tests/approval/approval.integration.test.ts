@@ -190,3 +190,158 @@ describe.skipIf(!enabled)('action approval real Redis + HTTP integration (APPROV
     expect(outside.body.ip).not.toBe('203.0.113.11');
   });
 });
+
+/*
+ * The second signature: on a server whose OPRF network for the circuit needs
+ * the wallet's signed OprfRequest (staging, local), the approving wallet signs
+ * it in the same session, for (oprfDomain, scope) at a deadline the nodes
+ * accept. Real Redis + HTTP, with the server clock fixed per test.
+ */
+describe.skipIf(!enabled)('action approval: the OprfRequest signature (APPROVAL_REDIS_INTEGRATION=1)', { timeout: 30_000 }, () => {
+  const NOW = Math.floor(Date.now() / 1000);
+  const oprfDomain = '한국어 서비스 😀.example';
+  const oprfBody = { ...body, oprfDomain };
+  async function oprfHarness(...args: ['staging' | 'local' | 'production' | undefined] | []) {
+    // An explicit undefined means "OPRF_ENVIRONMENT unset", so no default parameter.
+    const environment = args.length ? args[0] : 'staging';
+    const origin = `https://${randomUUID()}.approval.example`;
+    const { createActionApprovalRouter } = await import('../../src/approval/routes.js');
+    const app = express();
+    app.use('/api/v1/action-approvals', createActionApprovalRouter({ redis: redis as never, origin, oprfEnvironment: environment, nowSeconds: () => NOW }));
+    return request(app);
+  }
+  async function oprfSign(wallet: Wallet, deadline = NOW + 540, names: { d?: string; s?: string } = {}) {
+    const { oprfRequestTypedData } = await import('@zkproofport-app/core/oprf');
+    // Built at a clock the deadline fits; the server's clock (NOW) decides.
+    const t = oprfRequestTypedData({ domainName: names.d ?? oprfDomain, scopeName: names.s ?? body.scope, deadline, nowSeconds: deadline - 300 });
+    return wallet.signTypedData(t.domain, { OprfRequest: [...t.types.OprfRequest] }, t.message);
+  }
+  async function created(api: request.Agent | ReturnType<typeof request>, extra: Record<string, unknown> = {}) {
+    const response = await api.post('/api/v1/action-approvals').send({ ...oprfBody, ...extra });
+    expect(response.status).toBe(201);
+    return response.body;
+  }
+  const actionSig = () => alice.signTypedData(action.domain, action.types, action.message);
+  const approveWith = (api: ReturnType<typeof request>, c: any, extra: Record<string, unknown>) =>
+    api.post(`/api/v1/action-approvals/${c.approvalId}/approve`).set('Authorization', auth(browserToken(c))).send(extra);
+
+  it('shows the page the OprfRequest to sign, stores both signatures, and hands both over once at consume', async () => {
+    const api = await oprfHarness(); const c = await created(api);
+    const read = await api.get(`/api/v1/action-approvals/${c.approvalId}`).set('Authorization', auth(browserToken(c)));
+    expect(read.body.oprfDomain).toBe(oprfDomain);
+    expect(read.body.oprfRequest).toEqual({
+      domain: { name: 'TACEO:OPRF', version: '1' },
+      types: {
+        EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }],
+        OprfRequest: [{ name: 'statement', type: 'string' }, { name: 'domainName', type: 'string' }, { name: 'scopeName', type: 'string' }, { name: 'deadline', type: 'uint256' }],
+      },
+      primaryType: 'OprfRequest',
+      message: { statement: 'TACEO:OPRF Request', domainName: oprfDomain, scopeName: body.scope },
+    });
+    const signature = await actionSig(); const oprfSignature = await oprfSign(alice);
+    const approved = await approveWith(api, c, { address: alice.address, signature, oprfSignature, oprfDeadline: NOW + 540 });
+    expect(approved.status).toBe(200);
+    expect(JSON.stringify(approved.body)).not.toContain(oprfSignature.slice(2));
+    const status = await api.get(`/api/v1/action-approvals/${c.approvalId}`).set('Authorization', auth(c.requesterToken));
+    expect(JSON.stringify(status.body)).not.toContain(oprfSignature.slice(2));
+    const consume = () => api.post(`/api/v1/action-approvals/${c.approvalId}/consume`).set('Authorization', auth(c.requesterToken)).send(oprfBody);
+    const consumed = await consume();
+    expect(consumed.status).toBe(200);
+    expect(consumed.body).toEqual({ ...oprfBody, address: alice.address, signature, oprfRequest: { signature: oprfSignature, deadline: NOW + 540 } });
+    expect((await consume()).status).toBe(409);
+  });
+
+  it('refuses to create without oprfDomain where the network needs the signature, naming the field', async () => {
+    const api = await oprfHarness('staging');
+    const response = await api.post('/api/v1/action-approvals').send(body);
+    expect(response.status).toBe(400);
+    expect(response.body.message).toMatch(/oprfDomain/);
+  });
+
+  it.each([['production'], [undefined]] as const)('asks no second signature where no OPRF network answers (%s), and refuses one sent anyway', async env => {
+    const api = await oprfHarness(env); const c = await created(api);
+    const read = await api.get(`/api/v1/action-approvals/${c.approvalId}`).set('Authorization', auth(browserToken(c)));
+    expect(read.body).not.toHaveProperty('oprfRequest');
+    const signature = await actionSig();
+    expect((await approveWith(api, c, { address: alice.address, signature, oprfSignature: await oprfSign(alice), oprfDeadline: NOW + 540 })).status).toBe(400);
+    expect((await approveWith(api, c, { address: alice.address, signature })).status).toBe(200);
+    const consumed = await api.post(`/api/v1/action-approvals/${c.approvalId}/consume`).set('Authorization', auth(c.requesterToken)).send(oprfBody);
+    expect(consumed.body).not.toHaveProperty('oprfRequest');
+  });
+
+  it.each([
+    ['missing', async () => ({}), 'APPROVAL_OPRF_SIGNATURE_REQUIRED'],
+    ['from another wallet', async () => ({ oprfSignature: await oprfSign(bob), oprfDeadline: NOW + 540 }), 'APPROVAL_OPRF_SIGNATURE_INVALID'],
+    ['for another domain', async () => ({ oprfSignature: await oprfSign(alice, NOW + 540, { d: 'other.example' }), oprfDeadline: NOW + 540 }), 'APPROVAL_OPRF_SIGNATURE_INVALID'],
+    ['for another scope', async () => ({ oprfSignature: await oprfSign(alice, NOW + 540, { s: 'other' }), oprfDeadline: NOW + 540 }), 'APPROVAL_OPRF_SIGNATURE_INVALID'],
+    ['over another deadline', async () => ({ oprfSignature: await oprfSign(alice, NOW + 540), oprfDeadline: NOW + 541 }), 'APPROVAL_OPRF_SIGNATURE_INVALID'],
+    ['high s', async () => {
+      const sig = await oprfSign(alice); const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+      const s = N - BigInt('0x' + sig.slice(66, 130)); const v = sig.slice(130) === '1b' ? '1c' : '1b';
+      return { oprfSignature: sig.slice(0, 66) + s.toString(16).padStart(64, '0') + v, oprfDeadline: NOW + 540 };
+    }, 'APPROVAL_OPRF_SIGNATURE_INVALID'],
+    ['64 bytes', async () => ({ oprfSignature: (await oprfSign(alice)).slice(0, 130), oprfDeadline: NOW + 540 }), 'APPROVAL_OPRF_SIGNATURE_INVALID'],
+    ['29 s from its deadline', async () => ({ oprfSignature: await oprfSign(alice, NOW + 29), oprfDeadline: NOW + 29 }), 'APPROVAL_OPRF_DEADLINE'],
+    ['past its deadline', async () => ({ oprfSignature: await oprfSign(alice, NOW - 1), oprfDeadline: NOW - 1 }), 'APPROVAL_OPRF_DEADLINE'],
+    ['601 s ahead', async () => ({ oprfSignature: await oprfSign(alice, NOW + 601), oprfDeadline: NOW + 601 }), 'APPROVAL_OPRF_DEADLINE'],
+    ['a deadline sent as a string', async () => ({ oprfSignature: await oprfSign(alice), oprfDeadline: String(NOW + 540) }), 'APPROVAL_OPRF_DEADLINE'],
+    // Refused earlier, by the body bounds check (numbers must be safe integers).
+    ['a fractional deadline', async () => ({ oprfSignature: await oprfSign(alice), oprfDeadline: NOW + 540.5 }), 'INVALID_APPROVAL_REQUEST'],
+  ] as const)('refuses an OprfRequest signature %s and stays pending', async (_name, make, code) => {
+    const api = await oprfHarness(); const c = await created(api);
+    const response = await approveWith(api, c, { address: alice.address, signature: await actionSig(), ...(await make()) });
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe(code);
+    expect((await api.get(`/api/v1/action-approvals/${c.approvalId}`).set('Authorization', auth(c.requesterToken))).body.status).toBe('pending');
+  });
+
+  it('accepts exactly 30 s and exactly 600 s from the deadline', async () => {
+    for (const ahead of [30, 600]) {
+      const api = await oprfHarness(); const c = await created(api);
+      const r = await approveWith(api, c, { address: alice.address, signature: await actionSig(), oprfSignature: await oprfSign(alice, NOW + ahead), oprfDeadline: NOW + ahead });
+      expect(r.status).toBe(200);
+    }
+  });
+
+  it('refuses an undeclared approve field', async () => {
+    const api = await oprfHarness(); const c = await created(api);
+    const r = await approveWith(api, c, { address: alice.address, signature: await actionSig(), oprfSignature: await oprfSign(alice), oprfDeadline: NOW + 540, beta: '0x01' });
+    expect(r.status).toBe(400);
+  });
+
+  it('binds oprfDomain into the consumed request: another domain is a binding mismatch', async () => {
+    const api = await oprfHarness(); const c = await created(api);
+    await approveWith(api, c, { address: alice.address, signature: await actionSig(), oprfSignature: await oprfSign(alice), oprfDeadline: NOW + 540 });
+    for (const changed of [{ ...oprfBody, oprfDomain: 'other.example' }, body]) {
+      expect((await api.post(`/api/v1/action-approvals/${c.approvalId}/consume`).set('Authorization', auth(c.requesterToken)).send(changed)).status).toBe(409);
+    }
+    expect((await api.post(`/api/v1/action-approvals/${c.approvalId}/consume`).set('Authorization', auth(c.requesterToken)).send(oprfBody)).status).toBe(200);
+  });
+
+  it('clears the OprfRequest signature when an approved session expires and after consume', async () => {
+    const api = await oprfHarness(); const c = await created(api);
+    const oprfSignature = await oprfSign(alice);
+    await approveWith(api, c, { address: alice.address, signature: await actionSig(), oprfSignature, oprfDeadline: NOW + 540 });
+    const { createHash: h } = await import('node:crypto');
+    const origin = new URL(c.approvalUrl).origin;
+    const key = `action-approval:v1:${h('sha256').update(origin).digest('hex')}:${c.approvalId}`;
+    expect(String((await redis.eval("return redis.call('GET', KEYS[1])", 1, key)))).toContain(oprfSignature);
+    await redis.eval("local s=cjson.decode(redis.call('GET',KEYS[1])); local t=redis.call('TIME'); s.expiresAt=tonumber(t[1])*1000-1; redis.call('SET',KEYS[1],cjson.encode(s),'KEEPTTL'); return 1", 1, key);
+    expect((await api.get(`/api/v1/action-approvals/${c.approvalId}`).set('Authorization', auth(c.requesterToken))).body.status).toBe('expired');
+    const stored = String(await redis.eval("return redis.call('GET', KEYS[1])", 1, key));
+    expect(stored).not.toContain(oprfSignature);
+    expect(JSON.parse(stored)).not.toHaveProperty('oprfDeadline');
+
+    // After consume: the record stays (single use is enforced from it) but holds neither signature.
+    const d = await created(api);
+    const consumedSignature = await oprfSign(alice);
+    await approveWith(api, d, { address: alice.address, signature: await actionSig(), oprfSignature: consumedSignature, oprfDeadline: NOW + 540 });
+    expect((await api.post(`/api/v1/action-approvals/${d.approvalId}/consume`).set('Authorization', auth(d.requesterToken)).send(oprfBody)).status).toBe(200);
+    const consumedKey = `action-approval:v1:${h('sha256').update(origin).digest('hex')}:${d.approvalId}`;
+    const afterConsume = String(await redis.eval("return redis.call('GET', KEYS[1])", 1, consumedKey));
+    expect(JSON.parse(afterConsume).status).toBe('consumed');
+    expect(afterConsume).not.toContain(consumedSignature);
+    expect(JSON.parse(afterConsume)).not.toHaveProperty('oprfSignature');
+    expect(JSON.parse(afterConsume)).not.toHaveProperty('oprfDeadline');
+  });
+});

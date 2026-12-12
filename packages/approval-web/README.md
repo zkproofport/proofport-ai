@@ -27,6 +27,12 @@ structs and arrays use native disclosures. Unknown chain IDs display their
 actual numeric value. The signing payload freezes the exact action and derives
 only the standard EIP712Domain schema. Only EOA signatures are supported.
 
+Where the service asks for it, the same wallet signs a second request right
+after the action: the OPRF request for the session's domain and scope, with a
+deadline 540 seconds ahead. The page accepts that request only in the exact
+shape the service sends (fixed domain, types and statement, naming this
+session's domain and scope) and submits both signatures together, once.
+
 The browser capability arrives in the fragment, is removed immediately during
 bootstrap, and is retained in memory and per-tab session storage for refresh.
 API calls send it only in the Authorization header. The HTML and requests use

@@ -35,7 +35,7 @@
  *   coinbase_country_attestation (155): 0-127 as above, country_list 128-147,
  *                                       length 148, is_included 149, OPRF 150-153,
  *                                       attested_at 154
- *   giwa_attestation (132):             0-127 as above, OPRF 128-131
+ *   giwa_attestation (133, v2):         0-127 as above, OPRF 128-131, attested_at 132
  *   human_passport_score (135):         0-127 as above, OPRF 128-131, min_score 132,
  *                                       scorer_id 133, now 134
  *

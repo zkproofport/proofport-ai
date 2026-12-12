@@ -39,8 +39,10 @@ const BROADCAST_PATHS: Record<CircuitId, (chainId: number) => string> = {
     `broadcast/DeployCoinbaseCountryAttestationV2.s.sol/${chainId}/run-latest.json`,
   [CIRCUIT_IDS.OIDC_DOMAIN_ATTESTATION]: (chainId) =>
     `broadcast/DeployOidcDomainAttestation.s.sol/${chainId}/run-latest.json`,
+  // v2 (circuits giwa-attestation-v2, the App Attest / server-signer
+  // package); v1's records name a verifier that refuses every v2 proof.
   [CIRCUIT_IDS.GIWA_ATTESTATION]: (chainId) =>
-    `broadcast/DeployGiwaAttestation.s.sol/${chainId}/run-latest.json`,
+    `broadcast/DeployGiwaAttestationV2.s.sol/${chainId}/run-latest.json`,
   [CIRCUIT_IDS.HUMAN_PASSPORT_SCORE]: (chainId) =>
     `broadcast/DeployHumanPassportScore.s.sol/${chainId}/run-latest.json`,
 };

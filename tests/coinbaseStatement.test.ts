@@ -255,7 +255,7 @@ describe('prepareServerStatement', () => {
     const signer = localSigner();
     const st = await prepareServerStatement(input(), { reader: r, signer, now: () => NOW_MS });
     expect(r.latestUid).toHaveBeenCalledWith('coinbase_attestation', WALLET);
-    expect(r.onChain).toHaveBeenCalledWith(UID);
+    expect(r.onChain).toHaveBeenCalledWith(UID, 'coinbase_attestation');
     expect(signer.signDigest).toHaveBeenCalledOnce();
     expect(ethers.hexlify(signer.signDigest.mock.calls[0][0])).toBe(ethers.sha256(st.clientData));
     expect(signer.publicKeyPem).toHaveBeenCalled();
@@ -422,7 +422,8 @@ describe('Country statement layout', () => {
     expect(() => buildClientData({ circuitId: COUNTRY_ID, ...base, country })).toThrow(/two ASCII letters/);
   });
   it('refuses an unknown circuit by name', () => {
-    expect(() => buildClientData({ circuitId: 'giwa_attestation' as never, ...base })).toThrow(/No revocation statement for circuit 'giwa_attestation'/);
+    expect(() => buildClientData({ circuitId: 'dojang_playground' as never, ...base })).toThrow(/No revocation statement for circuit 'dojang_playground'/);
+    expect(() => buildClientData({ circuitId: 'oidc_domain_attestation' as never, ...base })).toThrow(/No revocation statement for circuit 'oidc_domain_attestation'/);
   });
 });
 
@@ -542,5 +543,136 @@ describe('prepareServerStatement for coinbase_country_attestation', () => {
     const a = '0x' + 'bb'.repeat(32);
     const st = await prepareServerStatement({ ...(await input()), domainSeparator: d, actionHash: a }, { reader: countryReader(), signer: localSigner(), now: () => NOW_MS });
     expect(ethers.hexlify(st.clientData.slice(161, 193))).toBe(ethers.keccak256(ethers.concat(['0x1901', d, a])));
+  });
+});
+
+/*
+ * giwa_attestation v2 (circuits giwa-v2-libs statement.nr): Coinbase KYC's
+ * 225-byte layout with GIWA's schema and attester, plus the record's 8-byte
+ * big-endian expirationTime at 225 (233 bytes). Refusal codes are GIWA's.
+ */
+describe('GIWA statement layout', () => {
+  const GIWA = 'giwa_attestation' as const;
+  const digest = new Uint8Array(32).fill(0x44);
+  const base = { wallet: WALLET, timestamp: 1_800_000_000, attestationUid: UID, requestDigest: digest, scope: SCOPE };
+
+  it('is 233 bytes: magic, circuit, wallet, time, GIWA schema and attester, uid, revoked, digest, scope, expiry', async () => {
+    const { GIWA_KYC_SCHEMA, GIWA_CLIENT_DATA_LEN } = await import('../src/input/coinbaseStatement.js');
+    const { GIWA_ATTESTER_CONTRACT } = await import('../src/config/contracts.js');
+    const cd = buildClientData({ circuitId: GIWA, ...base, expirationTime: 0x0102030405060708n });
+    expect(cd.length).toBe(GIWA_CLIENT_DATA_LEN);
+    expect(cd.length).toBe(233);
+    expect(ethers.toUtf8String(cd.slice(0, 16))).toBe('ZKProofport/AA/1');
+    expect(ethers.hexlify(cd.slice(16, 48))).toBe(ethers.keccak256(ethers.toUtf8Bytes(GIWA)));
+    expect(ethers.getAddress(ethers.hexlify(cd.slice(48, 68)))).toBe(WALLET);
+    expect(ethers.toBigInt(cd.slice(68, 76))).toBe(1_800_000_000n);
+    expect(ethers.hexlify(cd.slice(76, 108))).toBe(GIWA_KYC_SCHEMA);
+    expect(ethers.getAddress(ethers.hexlify(cd.slice(108, 128)))).toBe(ethers.getAddress(GIWA_ATTESTER_CONTRACT));
+    expect(ethers.hexlify(cd.slice(128, 160))).toBe(UID);
+    expect(cd[160]).toBe(0);
+    expect(cd.slice(161, 193)).toEqual(digest);
+    expect(cd.slice(193, 225)).toEqual(SCOPE);
+    expect(ethers.hexlify(cd.slice(225, 233))).toBe('0x0102030405060708');
+  });
+
+  it.each([[0n, '0x0000000000000000'], [1_800_000_001n, '0x000000006b49d201'], [2n ** 64n - 1n, '0xffffffffffffffff']])('writes expirationTime %s big-endian', (exp, hex) => {
+    expect(ethers.hexlify(buildClientData({ circuitId: GIWA, ...base, expirationTime: exp }).slice(225))).toBe(hex);
+  });
+
+  it.each([[1_800_000_000n], [1n], [1_799_999_999n]])('refuses an expirationTime %s at or before the statement time', exp => {
+    expect(() => buildClientData({ circuitId: GIWA, ...base, expirationTime: exp })).toThrow(/had expired/);
+  });
+
+  it.each([[-1n], [2n ** 64n]])('refuses an expirationTime %s that is not a u64', exp => {
+    expect(() => buildClientData({ circuitId: GIWA, ...base, expirationTime: exp })).toThrow(/not a u64/);
+  });
+
+  it('needs expirationTime for GIWA and takes none for Coinbase; refuses a country on GIWA', () => {
+    expect(() => buildClientData({ circuitId: GIWA, ...base })).toThrow(/needs expirationTime/);
+    expect(() => buildClientData({ circuitId: 'coinbase_attestation', ...base, expirationTime: 0n })).toThrow(/takes no expirationTime/);
+    expect(() => buildClientData({ circuitId: GIWA, ...base, expirationTime: 0n, country: 'KR' })).toThrow(/takes no country/);
+  });
+});
+
+describe('confirmUnrevoked for giwa_attestation', () => {
+  async function giwaReader(overrides: Record<string, unknown> = {}) {
+    const { GIWA_KYC_SCHEMA } = await import('../src/input/coinbaseStatement.js');
+    const { GIWA_ATTESTER_CONTRACT } = await import('../src/config/contracts.js');
+    return {
+      latestUid: vi.fn(async () => UID),
+      onChain: vi.fn(async (uid: string) => ({
+        uid, schema: GIWA_KYC_SCHEMA, recipient: WALLET, attester: GIWA_ATTESTER_CONTRACT,
+        revocationTime: 0n, expirationTime: 0n, data: '0x', ...overrides,
+      })),
+    };
+  }
+  const NOW = 1_800_000_000;
+
+  it('returns the uid and the record\'s expirationTime, reading GIWA\'s chain', async () => {
+    const r = await giwaReader({ expirationTime: 1_900_000_000n });
+    await expect(confirmUnrevoked(r, 'giwa_attestation', WALLET, NOW)).resolves.toMatchObject({ uid: UID, expirationTime: 1_900_000_000n });
+    expect(r.onChain).toHaveBeenCalledWith(UID, 'giwa_attestation');
+  });
+
+  it.each([
+    ['revoked', { revocationTime: 5n }, 'GIWA_ATTESTATION_REVOKED'],
+    ['expired now', { expirationTime: BigInt(NOW) }, 'GIWA_ATTESTATION_EXPIRED'],
+    ['under Coinbase\'s schema', { schema: COINBASE_KYC_SCHEMA }, 'NO_GIWA_ATTESTATION'],
+    ['made by Coinbase\'s attester', { attester: COINBASE_ATTESTER_CONTRACT }, 'NO_GIWA_ATTESTATION'],
+    ['for another wallet', { recipient: '0x' + '12'.repeat(20) }, 'NO_GIWA_ATTESTATION'],
+    ['under another uid', { uid: '0x' + '6b'.repeat(32) }, 'NO_GIWA_ATTESTATION'],
+  ])('refuses a record %s with %s', async (_n, overrides, code) => {
+    await expect(confirmUnrevoked(await giwaReader(overrides), 'giwa_attestation', WALLET, NOW)).rejects.toMatchObject({ code });
+  });
+
+  it('a failed lookup is NO_GIWA_ATTESTATION naming the cause', async () => {
+    const r = await giwaReader();
+    r.latestUid.mockRejectedValueOnce(new Error("GIWA's attester has sent no attestAccount transaction"));
+    await expect(confirmUnrevoked(r, 'giwa_attestation', WALLET, NOW)).rejects.toMatchObject({ code: 'NO_GIWA_ATTESTATION', message: expect.stringMatching(/no attestAccount/) });
+  });
+});
+
+describe('attestedUidFromLogs: the uid an attest transaction created', () => {
+  const EAS = '0x4200000000000000000000000000000000000021';
+  const ATTESTER = '0x6646d970499BBeD728636823A5A7e551E811b414';
+  const SCHEMA = '0xbda8dd64efa4c537514cfe4c96ab5d5f14a8ec0c9105b799b47a010e89c0c72d';
+  const TOPIC = ethers.id('Attested(address,address,bytes32,bytes32)');
+  const word = (a: string) => ethers.zeroPadValue(a, 32).toLowerCase();
+  const log = (over: Partial<{ address: string; topics: string[]; data: string }> = {}) => ({
+    address: EAS, topics: [TOPIC, word(WALLET), word(ATTESTER), SCHEMA], data: UID, ...over,
+  });
+  const q = { eas: EAS, wallet: WALLET, attester: ATTESTER, schema: SCHEMA, txHash: '0x' + 'aa'.repeat(32) };
+
+  it('reads the uid from the one matching Attested event (recorded shape of GIWA Sepolia tx 0x961ac707...)', async () => {
+    const { attestedUidFromLogs } = await import('../src/input/coinbaseStatement.js');
+    const attesterEvent = { address: ATTESTER, topics: ['0x4b96bc345d3cccd937ef60214ae3dfe73b251aba2a68e23c2a4ac9334bf8f57b', word(WALLET)], data: UID };
+    expect(attestedUidFromLogs([log(), attesterEvent], q)).toBe(UID);
+  });
+
+  it.each([
+    ['no logs', []],
+    ['another contract', [log({ address: '0x' + '42'.repeat(20) })]],
+    ['another wallet', [log({ topics: [TOPIC, word('0x' + '12'.repeat(20)), word(ATTESTER), SCHEMA] })]],
+    ['another attester', [log({ topics: [TOPIC, word(WALLET), word('0x' + '12'.repeat(20)), SCHEMA] })]],
+    ['another schema', [log({ topics: [TOPIC, word(WALLET), word(ATTESTER), '0x' + '00'.repeat(32)] })]],
+    ['two matching events', [log(), log({ data: '0x' + '6b'.repeat(32) })]],
+    ['a short topic list', [log({ topics: [TOPIC, word(WALLET), word(ATTESTER)] })]],
+  ])('refuses %s', async (_n, logs) => {
+    const { attestedUidFromLogs } = await import('../src/input/coinbaseStatement.js');
+    expect(() => attestedUidFromLogs(logs as never, q)).toThrow(/Attested events|not 1/);
+  });
+
+  it('refuses an event whose data is not a 32-byte uid', async () => {
+    const { attestedUidFromLogs } = await import('../src/input/coinbaseStatement.js');
+    expect(() => attestedUidFromLogs([log({ data: '0x1234' })], q)).toThrow(/not a 32-byte uid/);
+  });
+});
+
+describe('easAttestationReader for GIWA', () => {
+  it('names GIWA_RPC_URL and GIWA_EXPLORER_URL when GIWA\'s chain is not configured, instead of reading Base', async () => {
+    const { easAttestationReader } = await import('../src/input/coinbaseStatement.js');
+    const r = easAttestationReader('https://eas.example/graphql', 'https://base.example');
+    await expect(r.latestUid('giwa_attestation', WALLET)).rejects.toThrow(/GIWA_RPC_URL and GIWA_EXPLORER_URL/);
+    await expect(r.onChain(UID, 'giwa_attestation')).rejects.toThrow(/GIWA_RPC_URL and GIWA_EXPLORER_URL/);
   });
 });

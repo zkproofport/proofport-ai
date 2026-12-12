@@ -121,7 +121,7 @@ export async function requestInputs(opts: { wallet?: ethers.Wallet; scope?: stri
     // The OPRF values of the recorded network answer (staging/local key hash).
     // The server checks their shape and pinned key hash; the circuit checks
     // that they belong to this wallet and scope.
-    ...oprfWireInputs(),
+    ...oprfWireInputs({}, 'human_passport_score'),
     user_pubkey_x: ethers.hexlify(pub.slice(1, 33)),
     user_pubkey_y: ethers.hexlify(pub.slice(33, 65)),
     min_score: 'minScore' in opts ? opts.minScore : 20,

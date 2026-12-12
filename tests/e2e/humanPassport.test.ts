@@ -47,7 +47,7 @@ describe('human_passport_score (refusals before payment)', () => {
   beforeAll(async () => {
     if (!ATTESTATION_KEY) throw new Error('ATTESTATION_KEY required');
     config = createConfig({ baseUrl: BASE_URL });
-    rawOprf = await sdk.prepareOprf(config, { circuitId: ID, address: new ethers.Wallet(ATTESTATION_KEY).address, oprfDomain: E2E_OPRF_DOMAIN, scope: RAW_SCOPE });
+    rawOprf = await sdk.prepareOprf(config, { circuitId: ID, address: new ethers.Wallet(ATTESTATION_KEY).address, oprfDomain: E2E_OPRF_DOMAIN, scope: RAW_SCOPE, signer: fromPrivateKey(ATTESTATION_KEY) });
     const challenge = await sdk.requestChallenge(config, 'human_passport' as never);
     if (challenge.requiresPayment !== false) {
       if (!PAYER_KEY) throw new Error(`${BASE_URL} charges; E2E_PAYER_WALLET_KEY is required`);
@@ -66,7 +66,12 @@ describe('human_passport_score (refusals before payment)', () => {
   it.each([0, -1, '20', 20.00001])('SDK: refuses minScore %p before the wallet signs', async bad => {
     let signed = 0;
     const signer = fromPrivateKey(ATTESTATION_KEY!);
-    const counting = { getAddress: () => signer.getAddress(), signMessage: async (m: unknown) => { signed++; return signer.signMessage(m as never); } };
+    const counting = {
+      getAddress: () => signer.getAddress(),
+      signMessage: async (m: unknown) => { signed++; return signer.signMessage(m as never); },
+      // The OPRF request signature counts too: nothing may be signed before minScore is checked.
+      signTypedData: async (...a: unknown[]) => { signed++; return (signer.signTypedData as (...x: unknown[]) => Promise<string>)(...a); },
+    };
     await expect(sdk.generateProof(config, { attestation: counting as never }, { circuit: 'human_passport', scope: 'e2e:human-passport', oprfDomain: E2E_OPRF_DOMAIN, minScore: bad, chain: 8453 } as never))
       .rejects.toThrow(/minScore/);
     expect(signed).toBe(0);

@@ -36,11 +36,12 @@ for (const protocol of ['sdk', 'mcp'] as const) {
         expect(guideResponse.ok).toBe(true);
         const guide = await guideResponse.json();
         const fields = guide.input_schema.public_fields as string[];
-        expect(fields).toEqual(['signal_hash', 'domain_separator', 'action_hash', 'signer_list_merkle_root', 'oprf_key_hash', 'domain', 'scope', 'nullifier']);
+        // v2 (core 0.4.0-beta.13): the server-signed statement's time follows the OPRF four.
+        expect(fields).toEqual(['signal_hash', 'domain_separator', 'action_hash', 'signer_list_merkle_root', 'oprf_key_hash', 'domain', 'scope', 'nullifier', 'attested_at']);
         const wordCount = guide.constants.verification.public_input_count as number;
         const L = row.layout;
-        // Four byte-per-field 32-byte inputs, then the OPRF four (one field each): core's count.
-        expect(wordCount).toBe(L.NULLIFIER + 1);
+        // Four byte-per-field 32-byte inputs, the OPRF four (one field each), then attested_at: core's count.
+        expect(wordCount).toBe(L.ATTESTED_AT + 1);
         const byteStarts = { signal_hash: L.SIGNAL_HASH_START, domain_separator: L.DOMAIN_SEPARATOR_START, action_hash: L.ACTION_HASH_START, signer_list_merkle_root: L.MERKLE_ROOT_START };
         const decode = (proof: ProofResult): Record<string, string> => {
           const words = publicInputFields(proof.publicInputs);

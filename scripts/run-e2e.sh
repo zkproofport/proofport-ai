@@ -361,6 +361,12 @@ elif [ "$REMOTE" = true ]; then
 else
   log "Starting containers with payment disabled..."
   if [ -n "$BUILD_FLAG" ]; then
+    # Bake first, as scripts/ai-dev.sh does: the image copies circuits/ as it
+    # stands, so without this a changed circuit list or pin builds an image
+    # with the previous bake and the server refuses to boot (2026-12-12:
+    # giwa-attestation-v2 missing after the GIWA v2 switch).
+    log "Baking circuit artifacts from ../circuits (local stamp)..."
+    ./scripts/bake-circuits.sh ../circuits local || { err "Could not bake the circuit artifacts"; exit 1; }
     log "Rebuilding image (--build)..."
     $COMPOSE_FREE up --build -d 2>&1 | tail -5
   else

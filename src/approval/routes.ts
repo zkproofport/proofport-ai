@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type { RedisClient } from '../redis/client.js';
+import type { OprfEnvironment } from '../config/oprfKeyHashes.js';
 import { ActionApprovalStore } from './store.js';
 import { APPROVAL_BODY_LIMIT, ApprovalError, approvalOrigin, boundedJson, exactKeys, validateApprovalRequest } from './validation.js';
 
@@ -19,14 +20,14 @@ function bearer(req: Request): string {
 function wrap(fn: (req: Request, res: Response) => Promise<unknown>) {
   return (req: Request, res: Response, next: NextFunction) => { void fn(req, res).catch(next); };
 }
-export function createActionApprovalRouter(options: { redis: Pick<RedisClient, 'eval'>; origin: string; walletConnectProjectId?: string; trustProxyHops?: number | false }) {
+export function createActionApprovalRouter(options: { redis: Pick<RedisClient, 'eval'>; origin: string; walletConnectProjectId?: string; trustProxyHops?: number | false; oprfEnvironment?: OprfEnvironment; nowSeconds?: () => number }) {
   // An isolated sub-app keeps explicitly configured ingress trust from
   // changing identity/payment/proof routes on the containing application.
   const router = express(); const origin = approvalOrigin(options.origin);
   const hops = options.trustProxyHops ?? false;
   if (hops !== false && (!Number.isInteger(hops) || hops < 1 || hops > 16)) throw new Error('APPROVAL_TRUST_PROXY_HOPS must be an integer from 1 to 16, or unset.');
   router.set('trust proxy', hops);
-  const store = new ActionApprovalStore(options.redis, origin);
+  const store = new ActionApprovalStore(options.redis, origin, options.oprfEnvironment, options.nowSeconds);
   router.use(approvalSecurityHeaders);
   router.use((req, res, next) => {
     const requested = req.headers.origin;
@@ -52,8 +53,10 @@ export function createActionApprovalRouter(options: { redis: Pick<RedisClient, '
   router.post('/:id/approve', wrap(async (req, res) => {
     const token = bearer(req); boundedJson(req.body);
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) throw new ApprovalError(400, 'INVALID_APPROVAL_REQUEST', 'Approval requires an address and signature.');
-    exactKeys(req.body, ['address', 'signature']);
-    res.json(await store.approve(req.params.id, token, req.body.address, req.body.signature));
+    exactKeys(req.body, ['address', 'signature', 'oprfSignature', 'oprfDeadline']);
+    const hasOprf = req.body.oprfSignature !== undefined || req.body.oprfDeadline !== undefined;
+    res.json(await store.approve(req.params.id, token, req.body.address, req.body.signature,
+      hasOprf ? { signature: req.body.oprfSignature, deadline: req.body.oprfDeadline } : undefined));
   }));
   router.post('/:id/reject', wrap(async (req, res) => {
     const token = bearer(req); boundedJson(req.body);

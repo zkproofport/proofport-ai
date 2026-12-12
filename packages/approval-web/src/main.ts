@@ -1,6 +1,6 @@
 import './styles.css';
 import { ApiError, ApprovalApi, captureCapability } from './api';
-import { actionFields, expirationTime, freezeAction, validAddress, walletPayload, type ApprovalSession, type FieldNode } from './model';
+import { actionFields, expirationTime, freezeAction, freezeOprfRequest, validAddress, walletPayload, type ApprovalSession, type FieldNode } from './model';
 import { ApprovalWallet, walletError, type EvmProvider } from './wallet';
 const root = document.querySelector<HTMLElement>('#app')!;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
@@ -109,12 +109,15 @@ async function disconnectMobile(): Promise<void> {
     catch (cause) { report(cause); }
     finally { operation = false; render(); }
 }
-function identity(value: ApprovalSession): string { return JSON.stringify([value.approvalId, value.circuit, value.scope, value.expectedSigner, value.expiresAt, walletPayload(value.action)]); }
+function identity(value: ApprovalSession): string { return JSON.stringify([value.approvalId, value.circuit, value.scope, value.expectedSigner, value.expiresAt, walletPayload(value.action), value.oprfDomain ?? null, value.oprfRequest ?? null]); }
 function accept(value: ApprovalSession, initial = false): void {
     if (!value || !Object.hasOwn(statuses, value.status) || typeof value.circuit !== 'string' || !value.circuit || typeof value.scope !== 'string' || !value.scope || !expirationTime(value.expiresAt) || (value.expectedSigner !== undefined && !validAddress(value.expectedSigner)))
         throw new ApiError('This proof request is incomplete. Ask the requester for a new link.');
     const action = freezeAction(value.action);
-    const next = { ...value, action };
+    if (value.oprfDomain !== undefined && typeof value.oprfDomain !== 'string')
+        throw new ApiError('This proof request is incomplete. Ask the requester for a new link.');
+    const oprfRequest = value.oprfRequest === undefined ? undefined : freezeOprfRequest(value.oprfRequest, value.scope, value.oprfDomain);
+    const next = { ...value, action, ...(oprfRequest ? { oprfRequest } : {}) };
     if (!initial && identity(next) !== frozenIdentity) {
         broken = true;
         wallet?.invalidate();
@@ -214,7 +217,7 @@ function render(): void {
     root.append(request);
     const conditions = card('Proof conditions', 'shield');
     const conditionsList = el('dl', 'rows');
-    conditionsList.append(row('Credential', Object.hasOwn(circuitNames, session.circuit) ? circuitNames[session.circuit] : session.circuit), row('Scope', session.scope), row('Expected signing wallet', session.expectedSigner ?? 'Connect the wallet holding your credential.', !!session.expectedSigner));
+    conditionsList.append(row('Credential', Object.hasOwn(circuitNames, session.circuit) ? circuitNames[session.circuit] : session.circuit), row('Scope', session.scope), ...(session.oprfDomain ? [row('Service', session.oprfDomain)] : []), row('Expected signing wallet', session.expectedSigner ?? 'Connect the wallet holding your credential.', !!session.expectedSigner));
     conditions.append(conditionsList);
     root.append(conditions);
     const action = card('Action to sign', 'document');
@@ -231,7 +234,7 @@ function render(): void {
     action.append(actionDetails, el('p', 'small muted action-hint', 'Expand to review the exact fields your wallet will sign.'));
     root.append(action);
     const disclosure = card('What this request shares', 'eye');
-    for (const [glyph, title, body] of [['shield', 'Requested proof', 'A credential proof for the circuit and scope above, bound to this action.'], ['eye', 'Shared with the service and requester', 'Your wallet address and action signature. The resulting proof follows the selected circuit’s disclosure rules.'], ['key', 'Stays in your wallet', 'This page never requests your private key or recovery phrase.']]) {
+    for (const [glyph, title, body] of [['shield', 'Requested proof', 'A credential proof for the circuit and scope above, bound to this action.'], ...(session.oprfRequest ? [['key', 'Second signature', 'After the action, your wallet asks once more: a request for this proof’s one-per-person identifier, for the service and scope above. It authorizes nothing else and expires within ten minutes.']] : []), ['eye', 'Shared with the service and requester', 'Your wallet address and action signature. The resulting proof follows the selected circuit’s disclosure rules.'], ['key', 'Stays in your wallet', 'This page never requests your private key or recovery phrase.']]) {
         const item = el('div', 'disclosure');
         item.append(icon(glyph));
         const text = el('div');
@@ -348,8 +351,8 @@ async function start(): Promise<void> {
         if (initial.approvalId !== capability.id)
             throw new ApiError('This approval link does not match its request.');
         accept(initial, true);
-        wallet = new ApprovalWallet(session!.action, session!.expectedSigner, pending, async (address, signature) => { await api.approve(address, signature); await refresh(); }, message => { if (message)
-            error = message; render(); });
+        wallet = new ApprovalWallet(session!.action, session!.expectedSigner, pending, async (address, signature, oprf) => { await api.approve(address, signature, oprf); await refresh(); }, message => { if (message)
+            error = message; render(); }, session!.oprfRequest);
         render();
         window.dispatchEvent(new Event('eip6963:requestProvider'));
         try {

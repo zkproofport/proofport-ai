@@ -12,7 +12,7 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { CIRCUIT_DIRS } from '../../src/config/circuitIds.js';
+import { BAKED_CIRCUIT_DIRS } from '../../src/config/circuitIds.js';
 import { parseToolchainEnv, type CircuitsStamp } from '../../src/circuit/circuitsSource.js';
 
 export type CheckoutMode = 'pinned' | 'local';
@@ -29,7 +29,7 @@ function git(checkout: string, args: string[]): string {
 /** The files a stamp vouches for, relative to the checkout. */
 export function stampedPaths(): string[] {
   const files = ['toolchain.env'];
-  for (const { dir, packageName } of Object.values(CIRCUIT_DIRS)) {
+  for (const { dir, packageName } of Object.values(BAKED_CIRCUIT_DIRS)) {
     files.push(`${dir}/target/${packageName}.json`, `${dir}/target/vk/vk`);
   }
   return files;

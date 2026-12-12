@@ -21,6 +21,7 @@ import {
   toLeScalarBytes,
 } from '../../packages/sdk/src/oprf/shamir.js';
 import type { WebSocketFactory, WebSocketLike } from '../../packages/sdk/src/oprf/transport.js';
+import type { OprfNetworkAuth } from '../../packages/sdk/src/oprf/networks.js';
 
 export type NodeBehaviour =
   | 'ok'
@@ -70,6 +71,13 @@ export function simulatedNetwork(args: {
   publicKeys?: (Point | undefined)[];
   /** Deterministic nonces per node, so a run is reproducible. */
   nonceSeed?: bigint;
+  /** The network's auth kind (default: an api-key network). */
+  auth?: OprfNetworkAuth;
+  /**
+   * The node's auth module: given the request's `auth` map, null to evaluate
+   * or the close frame to refuse with (a request verifier's 45xx).
+   */
+  checkAuth?: (auth: CborValue) => { code: number; reason: string } | null;
 }) {
   const n = args.n ?? 3;
   const threshold = args.threshold ?? 2;
@@ -138,6 +146,8 @@ export function simulatedNetwork(args: {
         if (b === 'close-normal') return this.closeWith(1000, '');
         if (b === 'garbage') return this.deliver(Uint8Array.of(0xff, 0x00).buffer);
         if (b === 'text') return this.deliver('hello');
+        const refusal = args.checkAuth?.(msg.auth) ?? null;
+        if (refusal) return this.closeWith(refusal.code, refusal.reason);
         const a = decompressPoint(msg.blinded_query, 'blinded_query');
         const d = mod((nonce += 7919n) * 1000003n, R - 1n) + 1n;
         const e = mod((nonce += 7919n) * 1000033n, R - 1n) + 1n;
@@ -193,7 +203,7 @@ export function simulatedNetwork(args: {
       nodes: nodes.map(nd => nd.url),
       threshold,
       module: 'sim',
-      auth: { kind: 'api-key' as const, apiKey: 'sim-key' },
+      auth: args.auth ?? ({ kind: 'api-key' as const, apiKey: 'sim-key' } as OprfNetworkAuth),
     },
   };
 }

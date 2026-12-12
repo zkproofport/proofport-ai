@@ -1,9 +1,9 @@
 {
-  "note": "One real evaluation on the public OPRF test network (staging row of packages/sdk/src/oprf/networks.ts), recorded by scripts/record-oprf-exchange.ts with the SDK client. Frames are CBOR, hex. Replayed by tests/oprfTransport.test.ts.",
+  "note": "One real evaluation on the public OPRF test network (recorded 2026-11-20 as the then staging row; since 2026-12-12 that network is the staging dojang_playground row of packages/sdk/src/oprf/networks.ts, the one api-key row), recorded by scripts/record-oprf-exchange.ts with the SDK client. Frames are CBOR, hex. Replayed by tests/oprfTransport.test.ts.",
   "recordedAt": "2026-11-20",
   "elapsedMs": 4692,
   "environment": "staging",
-  "circuitId": "coinbase_attestation",
+  "circuitId": "dojang_playground",
   "address": "0x8035d5cbe92de6b39aafc5139c09aff4106d4aba",
   "domainName": "zkproofport.app",
   "scopeName": "sdk transport recording 한국어 🔐",

@@ -127,10 +127,11 @@ export function isProvableCircuitId(value: unknown): value is CircuitId {
  */
 /*
  * `packageName` is the compiled artifact's file name (Nargo.toml `name`). It
- * equals the canonical id for every circuit except the two Coinbase ones,
- * whose v2 is built from circuits `coinbase-attestation-v2` /
- * `coinbase-country-attestation-v2` as packages `coinbase_attestation_v2` /
- * `coinbase_country_attestation_v2` while v1 still lives beside each; the
+ * equals the canonical id for every circuit except the two Coinbase ones and
+ * GIWA, whose v2 is built from circuits `coinbase-attestation-v2` /
+ * `coinbase-country-attestation-v2` / `giwa-attestation-v2` as packages
+ * `coinbase_attestation_v2` / `coinbase_country_attestation_v2` /
+ * `giwa_attestation_v2` while v1 still lives beside each; the
  * circuit id each proves is still the canonical one (nullifier tag,
  * statement kind).
  */
@@ -147,15 +148,43 @@ export const CIRCUIT_DIRS: Record<CircuitId, { dir: string; packageName: string 
     dir: 'oidc-domain-attestation',
     packageName: CIRCUIT_IDS.OIDC_DOMAIN_ATTESTATION,
   },
+  // v2 (circuits giwa-attestation-v2, the App Attest / server-signer
+  // package): v1's checks plus the server-signed status statement (revocation
+  // and expiry) and the public attested_at. v1's verifier refuses every v2 proof.
   [CIRCUIT_IDS.GIWA_ATTESTATION]: {
-    dir: 'giwa-attestation',
-    packageName: CIRCUIT_IDS.GIWA_ATTESTATION,
+    dir: 'giwa-attestation-v2',
+    packageName: 'giwa_attestation_v2',
   },
   [CIRCUIT_IDS.HUMAN_PASSPORT_SCORE]: {
     dir: 'human-passport-score',
     packageName: CIRCUIT_IDS.HUMAN_PASSPORT_SCORE,
   },
 };
+
+/**
+ * The OPRF request-auth circuit (circuits `oprf-request-auth`): not a
+ * credential this server sells, but the proof a request-proof OPRF network
+ * requires with every request (POST /api/v1/oprf/request-proof,
+ * src/oprf/requestProofRoute.ts). Its artifacts are baked, hashed and checked
+ * at boot exactly like a credential circuit's, from the same pinned commit.
+ */
+export const OPRF_REQUEST_AUTH_ARTIFACT_ID = 'oprf_request_auth';
+
+export const OPRF_REQUEST_AUTH_DIR: Readonly<{ dir: string; packageName: string }> = Object.freeze({
+  dir: 'oprf-request-auth',
+  packageName: 'oprf_request_auth',
+});
+
+/**
+ * Every compiled circuit baked into the image, keyed by the id the artifact
+ * manifest (artifacts-meta.json) uses: the provable circuits plus the
+ * request-auth circuit. What the build scripts copy, the stamp vouches for
+ * and boot checks.
+ */
+export const BAKED_CIRCUIT_DIRS: Readonly<Record<string, { dir: string; packageName: string }>> = Object.freeze({
+  ...CIRCUIT_DIRS,
+  [OPRF_REQUEST_AUTH_ARTIFACT_ID]: OPRF_REQUEST_AUTH_DIR,
+});
 
 /**
  * `<directory> <artifact-name> <circuit-id>` per line, for a shell script to read.
@@ -172,7 +201,7 @@ export const CIRCUIT_DIRS: Record<CircuitId, { dir: string; packageName: string 
  * needs no jq, and jq is not installed everywhere this runs.
  */
 export function circuitDirsLines(): string {
-  return Object.entries(CIRCUIT_DIRS)
+  return Object.entries(BAKED_CIRCUIT_DIRS)
     .map(([id, c]) => `${c.dir} ${c.packageName} ${id}`)
     .join('\n');
 }

@@ -63,6 +63,8 @@ export type {
   ActionApprovalStatus,
   ActionApprovalState,
   ActionApprovalErrorCode,
+  ApprovedAction,
+  ApprovedOprfRequest,
 } from './actionApproval.js';
 
 // Individual steps (for step-by-step usage)
@@ -91,6 +93,7 @@ export {
   requireOprfScope,
   browserOprfDomain,
   signOprfRequest,
+  fetchOprfRequestProof,
   oprfNameError,
   reduceOprfName,
   getPinnedOprfKeyHash,
@@ -102,7 +105,7 @@ export {
   OprfEvaluationError,
   OprfNodeError,
 } from './oprf/index.js';
-export type { PreparedOprf, OprfCircuitInputs, OprfEnvironment, WebSocketFactory, WebSocketLike } from './oprf/index.js';
+export type { PreparedOprf, OprfCircuitInputs, OprfEnvironment, OprfRequestAuthorizer, WebSocketFactory, WebSocketLike } from './oprf/index.js';
 
 // signal_hash = keccak256(scope ++ circuitId ++ requestId), no wallet.
 export {
