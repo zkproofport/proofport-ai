@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.1](https://github.com/zkproofport/proofport-ai/compare/mcp-v0.5.0...mcp-v0.5.1) (2026-12-12)
+
+
+### Features
+
+* **oprf:** staging network with a request proof; GIWA v2 on the AI path ([23ec792](https://github.com/zkproofport/proofport-ai/commit/23ec7923beca76f30eea670918ea14ec794a11a1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @zkproofport-ai/sdk bumped from ^0.6.0 to ^0.6.1
+
 ## [0.5.0](https://github.com/zkproofport/proofport-ai/compare/mcp-v0.4.10...mcp-v0.5.0) (2026-11-20)
 
 

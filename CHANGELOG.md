@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.8.0](https://github.com/zkproofport/proofport-ai/compare/server-v0.7.0...server-v0.8.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* name the chain network explicitly instead of reading it from the RPC URL
+
+### Features
+
+* **oprf:** staging network with a request proof; GIWA v2 on the AI path ([23ec792](https://github.com/zkproofport/proofport-ai/commit/23ec7923beca76f30eea670918ea14ec794a11a1))
+
+
+### Bug Fixes
+
+* name the chain network explicitly instead of reading it from the RPC URL ([7d70d0b](https://github.com/zkproofport/proofport-ai/commit/7d70d0b615937fa47015b04e59664448a3e13ed1))
+* supported circuits use the server's verification chain ([97bbce1](https://github.com/zkproofport/proofport-ai/commit/97bbce10c2f6ab8a6e180aae3a20d14df9621081))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @zkproofport-ai/mcp bumped from ^0.5.0 to ^0.5.1
+    * @zkproofport-ai/sdk bumped from ^0.6.0 to ^0.6.1
+
 ## [0.7.0](https://github.com/zkproofport/proofport-ai/compare/server-v0.6.8...server-v0.7.0) (2026-11-20)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/zkproofport/proofport-ai/compare/sdk-v0.6.0...sdk-v0.6.1) (2026-12-12)
+
+
+### Features
+
+* **oprf:** staging network with a request proof; GIWA v2 on the AI path ([23ec792](https://github.com/zkproofport/proofport-ai/commit/23ec7923beca76f30eea670918ea14ec794a11a1))
+
 ## [0.6.0](https://github.com/zkproofport/proofport-ai/compare/sdk-v0.5.8...sdk-v0.6.0) (2026-11-20)
 
 
