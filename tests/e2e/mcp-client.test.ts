@@ -95,7 +95,7 @@ describe('MCP Client E2E — npm @zkproofport-ai/mcp', () => {
           scope: 'e2e-test:npm-mcp-kyc',
           oprf_domain: E2E_OPRF_DOMAIN,
         },
-      });
+      }, undefined, { timeout: 120_000 });
       const text = (result.content as any[])[0]?.text;
       const data = JSON.parse(text);
 
@@ -123,7 +123,7 @@ describe('MCP Client E2E — npm @zkproofport-ai/mcp', () => {
           country_list: ['US', 'KR'],
           is_included: true,
         },
-      });
+      }, undefined, { timeout: 120_000 });
       const text = (result.content as any[])[0]?.text;
       const data = JSON.parse(text);
 
@@ -145,7 +145,7 @@ describe('MCP Client E2E — npm @zkproofport-ai/mcp', () => {
           scope: 'e2e-test:npm-mcp-oidc',
           jwt: OIDC_JWT,
         },
-      });
+      }, undefined, { timeout: 120_000 });
       const text = (result.content as any[])[0]?.text;
       const data = JSON.parse(text);
 

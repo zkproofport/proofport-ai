@@ -34,6 +34,11 @@ export default defineConfig({
           environment: 'node',
           setupFiles: ['./tests/setup.ts', './tests/e2e/deploymentsUsePublishedPackages.setup.ts'],
           fileParallelism: false,
+          // Every OPRF step goes over the network: this server proves the
+          // request, then the staging OPRF nodes answer (about 2 s warm, 16 s
+          // cold). vitest's 5 s default timed out four pre-payment refusal
+          // tests against staging on 2026-12-12. Proving tests set their own.
+          testTimeout: 120_000,
           poolOptions: {
             forks: {
               singleFork: true,

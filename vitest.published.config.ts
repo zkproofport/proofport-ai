@@ -18,6 +18,7 @@ export default defineConfig({
       test: {
         name: 'e2e', include: ['tests/e2e/**/*.test.ts'], globals: true,
         environment: 'node', setupFiles: ['./tests/setup.ts'], fileParallelism: false,
+        testTimeout: 120_000, // as vitest.config.ts: OPRF steps go over the network
         poolOptions: { forks: { singleFork: true } },
       },
     }],

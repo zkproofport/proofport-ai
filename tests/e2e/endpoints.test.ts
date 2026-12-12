@@ -1169,10 +1169,11 @@ describe.skipIf(!hasAttestationKey)('Local MCP Server (stdio)', () => {
       name: 'generate_proof',
       arguments: {
         circuit: 'coinbase_kyc',
+        pay_on: process.env.E2E_PAYMENT_NETWORK,
         scope: 'e2e-test',
         oprf_domain: E2E_OPRF_DOMAIN,
       },
-    });
+    }, undefined, { timeout: 120_000 });
     const textContent = result.content.find((c: any) => c.type === 'text');
     expect(textContent).toBeDefined();
     const parsed = JSON.parse((textContent as any).text);
@@ -1283,12 +1284,13 @@ describe.skipIf(!hasAttestationKey)('Local MCP Server (stdio)', () => {
       name: 'generate_proof',
       arguments: {
         circuit: 'coinbase_country',
+        pay_on: process.env.E2E_PAYMENT_NETWORK,
         scope: 'e2e-test-country',
         oprf_domain: E2E_OPRF_DOMAIN,
         country_list: ['US', 'KR'],
         is_included: true,
       },
-    });
+    }, undefined, { timeout: 120_000 });
     const textContent = result.content.find((c: any) => c.type === 'text');
     expect(textContent).toBeDefined();
     const parsed = JSON.parse((textContent as any).text);
@@ -1398,10 +1400,11 @@ describe.skipIf(!hasAttestationKey)('Local MCP Server (stdio)', () => {
       name: 'generate_proof',
       arguments: {
         circuit: 'oidc_domain',
+        pay_on: process.env.E2E_PAYMENT_NETWORK,
         scope: 'e2e-test-oidc',
         jwt: OIDC_JWT!,
       },
-    });
+    }, undefined, { timeout: 120_000 });
     const textContent = result.content.find((c: any) => c.type === 'text');
     expect(textContent).toBeDefined();
     const parsed = JSON.parse((textContent as any).text);
