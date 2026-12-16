@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/zkproofport/proofport-ai/compare/server-v0.8.0...server-v0.8.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **config:** pin circuits to c8607ef, the commit the monorepo gitlink names ([9053d10](https://github.com/zkproofport/proofport-ai/commit/9053d105bc7d803b4e5cb362bbc5f9264a1a1b03))
+
 ## [0.8.0](https://github.com/zkproofport/proofport-ai/compare/server-v0.7.0...server-v0.8.0) (2026-12-12)
 
 
