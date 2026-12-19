@@ -191,4 +191,33 @@ describe('Dexter to PayAI settlement failover', () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).not.toContain(payload.payload.signature);
   });
+
+  // Issue #29, 12 Dec: the primary answered 503 and the backup 200 with success false and no transaction.
+  // Only "no credit" is asserted; how this answer is classified is the maintainers' call.
+  it('does not credit a 200 that reports success false without a transaction', async () => {
+    primary = (_req, res) => json(res, 503, { error: 'temporarily unavailable' });
+    backup = (_req, res) => json(res, 200, { success: false, errorReason: 'batch_send_failed:stale_pending_nonce', transaction: '' });
+    await expect(run()).rejects.toBeInstanceOf(Error);
+    expect(settlements()).toHaveLength(2);
+  });
+
+  it('does not credit a 200 whose body is not JSON', async () => {
+    primary = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('OK'); };
+    backup = primary;
+    await expect(run()).rejects.toMatchObject({ reason: 'settlement_unknown' });
+    expect(settlements()).toHaveLength(2);
+  });
+
+  it('does not credit a 200 success without a transaction hash', async () => {
+    primary = (_req, res) => json(res, 200, { success: true, network: 'eip155:84532' });
+    backup = primary;
+    await expect(run()).rejects.toMatchObject({ reason: 'settlement_unknown' });
+    expect(settlements()).toHaveLength(2);
+  });
+
+  it('stops without the backup when a success names another network', async () => {
+    primary = (_req, res) => json(res, 200, { success: true, transaction: TX, network: 'eip155:8453' });
+    await expect(run()).rejects.toMatchObject({ reason: 'settlement_unknown', txHash: TX });
+    expect(settlements()).toHaveLength(1);
+  });
 });
